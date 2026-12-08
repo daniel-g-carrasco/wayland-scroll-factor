@@ -91,6 +91,9 @@ jobs:
           meson setup build --prefix=/usr --buildtype=release --werror
           meson compile -C build
 
+      - name: Run tests
+        run: meson test -C build --print-errorlogs
+
       - name: Validate installed metadata inputs
         run: |
           python3 -m py_compile gui/wsf_gui.py
