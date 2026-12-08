@@ -1,4 +1,4 @@
-shared_library(
+wsf_preload_lib = shared_library(
   'wsf_preload',
   ['wsf_preload.c', 'wsf_config.c', 'wsf_proc.c'],
   name_prefix: 'lib',

@@ -1,6 +1,6 @@
 wsf_inc = include_directories('../src')
 
-executable(
+wsf_exe = executable(
   'wsf',
   ['wsf.c', '../src/wsf_config.c', '../src/wsf_proc.c'],
   include_directories: wsf_inc,

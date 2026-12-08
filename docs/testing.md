@@ -70,6 +70,7 @@ If Meson and Ninja are installed locally:
 ```bash
 meson setup build --prefix="$HOME/.local" --buildtype=release
 meson compile -C build
+meson test -C build --print-errorlogs
 python3 -m py_compile gui/wsf_gui.py
 ```
 
