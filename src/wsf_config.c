@@ -4,12 +4,14 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <locale.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -403,20 +405,12 @@ int wsf_config_write(double factor, bool debug) {
 	return wsf_config_write_updates(&updates, debug);
 }
 
-static int wsf_config_write_all(
-	const struct wsf_config_values *values,
-	bool debug
-) {
+static int wsf_ensure_config_dir(char *out_dir, size_t out_size, bool debug) {
 	const char *home = wsf_home();
-	const char *path = wsf_config_path();
-	char config_dir[PATH_MAX];
 	char base_dir[PATH_MAX];
-	char tmp_path[PATH_MAX];
-	FILE *file = NULL;
-	int fd = -1;
 	int written = 0;
 
-	if (home == NULL || path == NULL) {
+	if (home == NULL || out_dir == NULL || out_size == 0) {
 		wsf_debug_log(debug, "cannot resolve HOME for config write");
 		return -1;
 	}
@@ -427,19 +421,79 @@ static int wsf_config_write_all(
 	}
 
 	written = snprintf(
-		config_dir,
-		sizeof(config_dir),
+		out_dir,
+		out_size,
 		"%s/.config/wayland-scroll-factor",
 		home
 	);
-	if (written <= 0 || (size_t) written >= sizeof(config_dir)) {
+	if (written <= 0 || (size_t) written >= out_size) {
 		return -1;
 	}
 
 	if (wsf_mkdir(base_dir, debug) != 0) {
 		return -1;
 	}
-	if (wsf_mkdir(config_dir, debug) != 0) {
+	if (wsf_mkdir(out_dir, debug) != 0) {
+		return -1;
+	}
+
+	return 0;
+}
+
+/*
+ * Serialize concurrent config read-modify-write updates by locking the config
+ * directory fd. Locking the directory avoids creating a separate lock file in
+ * the inotify-watched directory and remains valid across atomic rename().
+ */
+static int wsf_config_lock(const char *config_dir, bool debug) {
+	int fd = open(config_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+
+	if (fd < 0) {
+		wsf_debug_log(
+			debug,
+			"failed to open config directory for locking: %s",
+			strerror(errno)
+		);
+		return -1;
+	}
+
+	while (flock(fd, LOCK_EX) != 0) {
+		if (errno == EINTR) {
+			continue;
+		}
+		if (errno == EOPNOTSUPP || errno == ENOSYS) {
+			wsf_debug_log(
+				debug,
+				"config directory locking unsupported: %s",
+				strerror(errno)
+			);
+			return fd;
+		}
+		wsf_debug_log(
+			debug,
+			"failed to lock config directory: %s",
+			strerror(errno)
+		);
+		close(fd);
+		return -1;
+	}
+
+	return fd;
+}
+
+static int wsf_config_write_all(
+	const struct wsf_config_values *values,
+	bool debug
+) {
+	const char *home = wsf_home();
+	const char *path = wsf_config_path();
+	char tmp_path[PATH_MAX];
+	FILE *file = NULL;
+	int fd = -1;
+	int written = 0;
+
+	if (home == NULL || path == NULL) {
+		wsf_debug_log(debug, "cannot resolve HOME for config write");
 		return -1;
 	}
 
@@ -530,9 +584,33 @@ int wsf_config_write_updates(
 	bool debug
 ) {
 	struct wsf_config_values values;
+	char config_dir[PATH_MAX];
+	int lock_fd = -1;
 	int status = WSF_CONFIG_OK;
+	int result = -1;
 
 	if (updates == NULL) {
+		return -1;
+	}
+
+	if ((updates->has_factor && !wsf_factor_in_range(updates->factor)) ||
+		(updates->has_scroll_vertical &&
+			!wsf_factor_in_range(updates->scroll_vertical_factor)) ||
+		(updates->has_scroll_horizontal &&
+			!wsf_factor_in_range(updates->scroll_horizontal_factor)) ||
+		(updates->has_pinch_zoom &&
+			!wsf_factor_in_range(updates->pinch_zoom_factor)) ||
+		(updates->has_pinch_rotate &&
+			!wsf_factor_in_range(updates->pinch_rotate_factor))) {
+		return -1;
+	}
+
+	if (wsf_ensure_config_dir(config_dir, sizeof(config_dir), debug) != 0) {
+		return -1;
+	}
+
+	lock_fd = wsf_config_lock(config_dir, debug);
+	if (lock_fd < 0) {
 		return -1;
 	}
 
@@ -543,40 +621,27 @@ int wsf_config_write_updates(
 	}
 
 	if (updates->has_factor) {
-		if (!wsf_factor_in_range(updates->factor)) {
-			return -1;
-		}
 		values.factor = updates->factor;
 		values.has_factor = true;
 	}
 	if (updates->has_scroll_vertical) {
-		if (!wsf_factor_in_range(updates->scroll_vertical_factor)) {
-			return -1;
-		}
 		values.scroll_vertical_factor = updates->scroll_vertical_factor;
 		values.has_scroll_vertical = true;
 	}
 	if (updates->has_scroll_horizontal) {
-		if (!wsf_factor_in_range(updates->scroll_horizontal_factor)) {
-			return -1;
-		}
 		values.scroll_horizontal_factor = updates->scroll_horizontal_factor;
 		values.has_scroll_horizontal = true;
 	}
 	if (updates->has_pinch_zoom) {
-		if (!wsf_factor_in_range(updates->pinch_zoom_factor)) {
-			return -1;
-		}
 		values.pinch_zoom_factor = updates->pinch_zoom_factor;
 		values.has_pinch_zoom = true;
 	}
 	if (updates->has_pinch_rotate) {
-		if (!wsf_factor_in_range(updates->pinch_rotate_factor)) {
-			return -1;
-		}
 		values.pinch_rotate_factor = updates->pinch_rotate_factor;
 		values.has_pinch_rotate = true;
 	}
 
-	return wsf_config_write_all(&values, debug);
+	result = wsf_config_write_all(&values, debug);
+	close(lock_fd);
+	return result;
 }
