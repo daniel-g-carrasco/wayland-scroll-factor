@@ -2,6 +2,11 @@
 
 ## Manual checklist
 
+The preload commands below use the updated build from this checkout. With
+the released 1.0.4 CLI and an existing WSF environment file, see
+[manual recovery](install.md#recover-without-the-cli-or-user-bus) before changing
+preload settings.
+
 - `./build/tools/wsf set 0.35`
 - `./build/tools/wsf enable`
 - `./build/tools/wsf repair` if `status` or `doctor` reports a stale preload setup
@@ -12,21 +17,16 @@
 
 ## If scroll speed does not change
 
-- Ensure the environment file exists:
-  `~/.config/environment.d/wayland-scroll-factor.conf`
-- Ensure the library exists:
-  `~/.local/lib/wayland-scroll-factor/libwsf_preload.so`
-- For system installs, the library should exist at:
-  `/usr/lib/wayland-scroll-factor/libwsf_preload.so`
-- Confirm `gnome-shell` is the compositor (Wayland session).
-- Verify the guard rail is not too strict: only `gnome-shell` is targeted.
-- Ensure you logged out and logged back in after enabling/disabling.
-- If `wsf doctor` says `environment.d` is present but `systemd --user` did not pick it up, run:
-  `wsf repair`
-  Then log out and log back in.
-- If `wsf doctor` says `systemd --user` is ready but `gnome-shell` has not loaded WSF yet, log out and log back in again. If that still fails on your distro, reboot once.
-- If `LD_PRELOAD` points to an old WSF location, `wsf repair` removes stale WSF
-  entries and writes the exact installed `libwsf_preload.so` path.
+- Use `wsf status` to see the selected environment file and library path.
+  Meson can install the library under `lib`, `lib64` or `lib/<triplet>`.
+- Compare the configured file, the user manager's value, and the library
+  mapping in the reported GNOME Shell process. A mapping can belong to
+  another session under the same user or to a library that was removed.
+- Confirm you are using GNOME Wayland and logged out and back in after enabling
+  or disabling. If the configured file and the manager disagree, run
+  `wsf repair` then check `wsf status` again.
+- If the manager still has a stale or separately managed value, see
+  [preload recovery](install.md#recover-without-the-cli-or-user-bus).
 - For pinch issues, check `wsf doctor` for "pinch hooks" symbol availability.
 - If using a custom library location, set `WSF_LIB_PATH` before enabling.
 - If a snap app fails to launch, update to a recent WSF version and rerun `wsf doctor`. Current builds remove WSF from child `LD_PRELOAD` after load to avoid inherited-preload problems.

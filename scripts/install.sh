@@ -15,7 +15,7 @@ if ! command -v ninja >/dev/null 2>&1; then
 fi
 
 if [ ! -f "$BUILD_DIR/build.ninja" ]; then
-  meson setup "$BUILD_DIR" "$ROOT" --prefix="$PREFIX"
+  meson setup "$BUILD_DIR" "$ROOT" --prefix="$PREFIX" --buildtype=release
 else
   meson setup --reconfigure "$BUILD_DIR" "$ROOT" --prefix="$PREFIX" --buildtype=release
 fi
@@ -33,3 +33,6 @@ fi
 
 echo "Installed to $PREFIX"
 echo "You may need to log out and back in to see the launcher."
+if [[ -e "$HOME/.config/environment.d/wayland-scroll-factor.conf" ]]; then
+  echo "If this installation replaces an enabled copy, run $PREFIX/bin/wsf repair."
+fi

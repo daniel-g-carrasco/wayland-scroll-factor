@@ -1,7 +1,7 @@
 project(
   'wayland-scroll-factor',
   'c',
-  version: '1.0.4',
+  version: '1.0.5',
   default_options: [
     'warning_level=2',
     'c_std=c11',
@@ -44,7 +44,12 @@ wsf_libdir = join_paths(get_option('prefix'), get_option('libdir'), 'wayland-scr
 wsf_libdir_define = '-DWSF_LIBDIR="' + wsf_libdir + '"'
 wsf_version_define = '-DWSF_VERSION="' + meson.project_version() + '"'
 
+wsf_common = files('src/wsf_config.c', 'src/wsf_file.c', 'src/wsf_proc.c', 'src/wsf_ld_preload.c')
+
 subdir('src')
 subdir('tools')
 subdir('gui')
 subdir('data')
+if get_option('regression_tests')
+  subdir('tests')
+endif

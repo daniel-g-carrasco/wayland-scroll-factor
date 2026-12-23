@@ -1,0 +1,15 @@
+#!/bin/sh
+[ "${WSF_TEST_HYPRLAND:-}" = 1 ] || exit 1
+case "$1" in
+  version)
+    echo 'Hyprland 0.53.0'
+    ;;
+  getoption)
+    printf 'float: %s\n' "$(cat "$HOME/hypr-factor")"
+    ;;
+  keyword)
+    [ "${MOCK_HYPR_FAIL:-}" != 1 ] || exit 1
+    printf '%s\n' "$3" >"$HOME/hypr-factor"
+    ;;
+  *) exit 1 ;;
+esac

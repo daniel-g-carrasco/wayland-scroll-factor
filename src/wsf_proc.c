@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "wsf_proc.h"
+#include "wsf_ld_preload.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -8,16 +9,6 @@
 
 /* Kernel TASK_COMM_LEN is 16 including the NUL terminator. */
 #define WSF_COMM_MAX 15
-
-static const char *wsf_basename(const char *path) {
-	const char *slash = strrchr(path, '/');
-
-	if (slash == NULL) {
-		return path;
-	}
-
-	return slash + 1;
-}
 
 void wsf_proc_normalize_wrapper(char *name) {
 	size_t len = 0;

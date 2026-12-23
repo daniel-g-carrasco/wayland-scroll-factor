@@ -33,6 +33,9 @@ time; the preload library resolves the libinput symbols it needs at runtime.
 ## Required For The GUI
 
 The GUI is optional. If you only use the CLI, these are not needed.
+The full GUI, including Information and its diagnostics, requires libadwaita
+1.2 or newer. The Information action is disabled on runtimes without an
+Adwaita About widget.
 
 | Dependency | Why WSF needs it | Upstream |
 | --- | --- | --- |

@@ -62,15 +62,17 @@ curl -fsSL https://raw.githubusercontent.com/daniel-g-carrasco/wayland-scroll-fa
 ```
 
 This installs:
-- `~/.local/lib/wayland-scroll-factor/libwsf_preload.so`
+- `libwsf_preload.so` in the prefix's Meson library directory, under
+  `wayland-scroll-factor/` (for example `lib`, `lib64`, or `lib/<triplet>`)
 - `~/.local/bin/wsf`
 - `~/.local/bin/wsf-gui`
-- `~/.local/bin/wsf-hyprland`
-- `~/.local/bin/wsf-session-wrapper`
-- `~/.local/bin/wsf-start-hyprland`
-- `~/.local/share/wayland-sessions/wayland-scroll-factor-hyprland.desktop`
 - `~/.local/share/applications/io.github.danielgrasso.WaylandScrollFactor.desktop`
 - icons under `~/.local/share/icons/hicolor/`
+- AppStream metadata under `~/.local/share/metainfo/`
+
+The Hyprland opt-in build also installs the `wsf-hyprland`,
+`wsf-session-wrapper` and `wsf-start-hyprland` launchers, the Hyprland session
+entry, and the optional `wsf.lua` integration file.
 
 ## Build Arch Package From This Repo
 
@@ -85,6 +87,11 @@ This installs system-wide under `/usr`.
 
 ## Configure and enable
 
+Use the CLI from this checkout. If you are using the released 1.0.4 executable
+and already have a WSF environment file, see
+[manual recovery](#recover-without-the-cli-or-user-bus) first. Older `enable`
+and `repair` commands can rewrite the whole file.
+
 ```
 ./build/tools/wsf set 0.35
 ./build/tools/wsf enable
@@ -95,11 +102,12 @@ This installs system-wide under `/usr`.
 Then log out and log back in (or reboot).
 
 Notes:
-- `wsf enable` tries `systemctl --user daemon-reexec` automatically so the user manager reloads `~/.config/environment.d`.
+- `wsf enable` reloads the user manager with `daemon-reload` and checks whether
+  it supplies WSF before asking you to start a new session.
 - If diagnostics show a missing, commented, stale, or unloaded preload setup,
   run `wsf repair`, then log out and log back in. The repair command rewrites
-  WSF's per-user `environment.d` file with the exact installed library path and
-  preserves unrelated preload entries.
+  WSF's per-user `environment.d` assignment when needed. It preserves unrelated
+  preload entries and accepts an alias that resolves to the installed library.
 - Once WSF is active in `gnome-shell`, later `wsf set ...` changes are re-read
   by the preload on handled gesture events. They should not require another
   logout, but test with a new gesture after changing values.
@@ -127,7 +135,17 @@ Notes:
 - `factor` is the legacy setting; it applies to scroll axes when per-axis keys
   are not set.
 - Per-axis keys override `factor`.
-- Pinch zoom scaling uses: `1.0 + (scale - 1.0) * pinch_zoom_factor`.
+- For a positive, finite pinch scale, WSF normally applies
+  `1 + (scale - 1) * pinch_zoom_factor`. When the scale is below 1 and the
+  factor is above 1, WSF uses `scale / (scale + (1 - scale) * pinch_zoom_factor)`
+  to keep the result positive. Nonpositive and nonfinite inputs pass through.
+
+`wsf set <factor>` and `wsf set --factor <factor>` set both scroll axes,
+including any per-axis values previously saved in the GUI. An explicit
+per-axis option in the same command takes precedence. Pinch factors are
+independent. The GUI displays the saved values; `wsf get` includes valid
+overrides from the calling environment. `wsf status` also reports any
+factor overrides it can observe in GNOME Shell.
 
 Environment overrides:
 
@@ -256,39 +274,145 @@ dofile(os.getenv("HOME") .. "/.local/share/wayland-scroll-factor/hyprland/wsf.lu
 
 ## Disable
 
+For selective removal of a per-user source installation, go directly to
+[Remove a per-user source installation](#remove-a-per-user-source-installation).
+The general `disable` command applies to all WSF entries in the user's file.
+
+Before using the commands below, run the **exact executable you intend to use**
+without arguments and check that its usage lists `--remove-installation`. The
+released 1.0.4 CLI can remove the entire file with `disable`, including other
+libraries and settings. If the option is missing, use
+[manual recovery](#recover-without-the-cli-or-user-bus).
+
+Run the updated CLI as the affected user, with access to that user's
+systemd manager:
+
+```bash
+wsf disable
+wsf status
 ```
-./build/tools/wsf disable
-```
 
-Then log out and log back in (or reboot).
+The updated command preserves unrelated libraries, settings and comments. It
+reloads the user manager and checks the resulting `LD_PRELOAD`, including
+values imported from a previous session. A nonzero exit means the requested
+state could not be verified and the file may already have been updated.
+Log out of the graphical session to unload any mapped library.
 
-`wsf disable` also tries `systemctl --user daemon-reexec` automatically.
+The default location is `$HOME/.config/environment.d/wayland-scroll-factor.conf`.
+If the manager reports an absolute `XDG_CONFIG_HOME`, WSF uses that directory
+and checks the legacy location as well. Configure a custom directory in the
+manager's startup environment. Setting it only in the shell or through
+`systemctl --user set-environment` may leave the generator using its original
+directory. WSF reports a mismatch if the reloaded manager does not expose
+the configured library. The factor config always uses
+`$HOME/.config/wayland-scroll-factor/config`.
 
-## Uninstall
+An imported `LD_PRELOAD` can take precedence over the generated list. With
+a custom configuration directory, `enable` and `repair` check the generated
+value when the imported list already contains exactly the same other libraries
+in the same order and there are no competing files. WSF leaves the generated
+value in effect when it contains the expected entries. If it differs, WSF
+preserves the previous value or restores it and checks the result.
 
-```
+## Recover without the CLI or user bus
+
+For a released or unidentified CLI, use these steps before `enable`,
+`repair` or `disable` on an existing environment file.
+
+1. As the affected user, inspect the WSF environment file above and any
+   administrator-managed `environment.d` entries. Save a copy of the exact
+   file outside `environment.d` before editing. Remove only WSF's library
+   tokens from the relevant `LD_PRELOAD` assignment. Remove the assignment
+   if it contains only WSF. Keep the other libraries, settings and comments.
+   If a file is a symlink or managed declaratively, edit the configuration
+   that owns it. If both the legacy and the manager directory have WSF
+   entries, review both.
+2. Run `systemctl --user daemon-reload` and `systemctl --user show-environment`
+   as that user. If WSF remains in `LD_PRELOAD`, check for another source of
+   the setting first, including `/etc/environment` and other
+   `environment.d` files. Once the source is corrected, an old value can
+   still be present in the manager's imported environment. If it contains only
+   WSF, run `systemctl --user unset-environment LD_PRELOAD`. If it also
+   contains other libraries, use `systemctl --user set-environment
+   'LD_PRELOAD=libm.so.6:libother.so'` with your actual remaining entries in
+   their existing order. The example libraries are placeholders. Reread
+   `systemctl --user show-environment` after the change. A value set with
+   `set-environment` takes precedence over generated values until cleared
+   or until the manager stops.
+3. If the bus is unavailable, you can still correct the files. Keep the
+   library in place until you can verify the manager from a working login
+   or from a new boot. A reboot after correcting the source files clears
+   a value carried over by a lingering manager. Log out of sessions and
+   close launchers that inherited the removed entry before removing the file.
+   Remove any explicit WSF paths you added to shell startup files or custom
+   launchers as well.
+
+`wsf repair` can switch a stale entry to the installed library if you want to
+keep WSF. WSF leaves ambiguous assignments, linked files and conflicting
+external preload settings for you to review.
+
+## Remove a per-user source installation
+
+Exit the graphical session that used WSF, then run the script as the same
+user from a login with a working user bus:
+
+```bash
 ./scripts/uninstall.sh
 ```
 
-Then remove user config if needed:
+The helper holds the environment lock from verification through removal.
+It checks `lib`, `lib64` and architecture-specific `lib/<triplet>` paths.
+If you installed with a different `PREFIX`, pass the same value. If you
+supplied a custom Meson `--libdir` outside those layouts, also pass `LIBDIR`,
+relative to the prefix or absolute within it. Live preload entries for a
+separate installation can stay enabled. Missing absolute WSF paths in the
+user file and imported environment are cleared during the same check. A
+direct alias to a definitely missing WSF path is cleared from the preload
+value while the symlink is preserved. An uncertain destination stops removal
+and reports the path to review.
 
+An updated helper can come from the target installation, a build of this
+checkout, or another installation on PATH. It can recover an installation
+whose CLI or library is already missing. If the user file exactly matches the
+old generated format with a single WSF path being deactivated, the helper
+keeps it under a unique `.disabled.*` name outside the set of active `.conf`
+files. If no compatible helper is available, follow the printed recovery
+instructions and build the updated helper without installing it:
+
+```bash
+meson setup build
+meson compile -C build
+./scripts/uninstall.sh
 ```
-rm -f ~/.config/environment.d/wayland-scroll-factor.conf
-rm -rf ~/.config/wayland-scroll-factor/
-rm -rf ~/.local/lib/wayland-scroll-factor/
-rm -f ~/.local/bin/wsf ~/.local/bin/wsf-gui ~/.local/bin/wsf-hyprland ~/.local/bin/wsf-session-wrapper ~/.local/bin/wsf-start-hyprland
-rm -f ~/.local/share/wayland-sessions/wayland-scroll-factor-hyprland.desktop
-```
 
-If installed via pacman, remove the package instead:
+The script leaves the installation in place when it cannot verify preload
+references. It preserves `$HOME/.config/wayland-scroll-factor/config`.
 
-```
-sudo pacman -R wayland-scroll-factor-git
-```
+For an opt-in Hyprland install, also remove any references you added to
+`wsf apply`, `wsf.lua`, and the session wrappers in the compositor or
+greeter configuration before removing the launchers.
 
-This project is a per-user workaround until upstream GNOME provides a scroll
-speed control. It avoids `/etc/ld.so.preload` and does not modify system-wide
-configuration.
+## Remove a system package
 
-WSF also strips its own `LD_PRELOAD` entry from child processes after load to
-reduce inherited-preload issues with sandboxed apps such as snaps.
+For **each user** who enabled the package's copy, verify that it has been
+deactivated and end the graphical session that used it. Follow the
+[manual recovery steps](#recover-without-the-cli-or-user-bus) when the package
+has the old CLI or when the user wants to leave a separate installation enabled.
+Users should verify their own manager state. Root
+cannot safely deactivate everyone else's environment or clear their
+preferences as part of package removal.
+
+Then remove the package with the package manager that installed it:
+
+- Debian and Ubuntu: `sudo apt remove wayland-scroll-factor`.
+- Fedora: `sudo dnf remove wayland-scroll-factor`. For an rpm-ostree layered
+  install, use `sudo rpm-ostree uninstall wayland-scroll-factor` and reboot.
+- Arch: `sudo pacman -R wayland-scroll-factor` or
+  `sudo pacman -R wayland-scroll-factor-git`, according to the installed package.
+- NixOS: disable `programs.wsf.gnomePreload` in the system configuration and
+  rebuild before removing the package or garbage collecting its store path.
+  Check each affected user's manager for an imported copy of the old value.
+
+For a system-wide source install, use its original Meson build's uninstall
+target after the same per-user checks. The user uninstall script is for a
+prefix inside the current user's home.

@@ -86,9 +86,33 @@ session-specific keys such as `DesktopNames`, so `desktop-file-validate` may
 report application-desktop errors on it. Treat that file as a greeter/session
 entry, not as a normal launcher.
 
+## Isolated regression tests
+
+From the source checkout, enable the test fixtures in Meson:
+
+```bash
+meson setup build-test --buildtype=release --werror -Dregression_tests=true
+meson test -C build-test --print-errorlogs
+```
+
+Repeat with a fresh build directory and `-Dhyprland=enabled` to exercise the
+native Hyprland command with the simulated compositor. The tests use temporary
+homes, an isolated user-manager stub and libinput events fed through the real
+preload. Package builds leave these development fixtures disabled by default.
+
+For the offscreen GUI tests, install the GTK 4 Broadway server and the regular
+GUI dependencies, then run:
+
+```bash
+python3 -B tests/gui.py gui/wsf_gui.py build-test/tools/wsf \
+  build-test/src/libwsf_preload.so build-test/tests/gnome-shell
+```
+
 ## GNOME Runtime Checks
 
-GNOME behavior must be tested in a real GNOME Wayland session.
+GNOME behavior must be tested in a real GNOME Wayland session. Use the
+CLI from the checkout under test. Before changing an existing environment
+file with an older installed CLI, see [manual recovery](install.md#recover-without-the-cli-or-user-bus).
 
 ```bash
 wsf enable
@@ -99,8 +123,8 @@ wsf doctor
 Expected:
 
 ```text
+preload available for a new session: yes
 gnome-shell library mapped: yes
-runtime config reload: active
 ```
 
 Then test obvious values:
@@ -163,7 +187,7 @@ cat > ~/.config/environment.d/wsf-debug.conf <<'EOF'
 WSF_DEBUG=1
 WSF_TRACE=1
 EOF
-systemctl --user daemon-reexec
+systemctl --user daemon-reload
 # log out and back in
 journalctl --user -b _COMM=gnome-shell | grep -E 'wsf: (init|trace|reloaded)'
 ```
@@ -172,7 +196,7 @@ Remove trace mode afterwards:
 
 ```bash
 rm -f ~/.config/environment.d/wsf-debug.conf
-systemctl --user daemon-reexec
+systemctl --user daemon-reload
 ```
 
 ## Hyprland Runtime Checks

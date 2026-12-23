@@ -17,6 +17,16 @@
   <launchable type="desktop-id">io.github.danielgrasso.WaylandScrollFactor.desktop</launchable>
   <url type="homepage">https://github.com/daniel-g-carrasco/wayland-scroll-factor</url>
   <releases>
+    <release version="1.0.5" date="2026-12-23">
+      <description>
+        <p>Clear the user preload before source removal, including multiarch installs, and preserve other libraries, directives and saved factors. Remove stale entries under the same lock used to check and remove installation files.</p>
+        <p>Keep WSF in the GNOME Session launcher environment so Shell can load it alongside other preload libraries.</p>
+        <p>Keep amplified pinch zoom-out scales positive and serialize factor writes.</p>
+        <p>Save pending GUI changes on close, refresh after errors, and support libadwaita 1.2.</p>
+        <p>Apply the same effective vertical scroll factor from both Hyprland commands and report live application failures.</p>
+        <p>Update the Debian download example and verify package checksums without including the checksum manifest itself.</p>
+      </description>
+    </release>
     <release version="1.0.4" date="2026-11-07">
       <description>
         <p>Icon: the SVG app icon opened with a comment before the &lt;svg&gt; tag, and gdk-pixbuf did not recognise it as an image, so GNOME menus showed a blank icon (Ubuntu 26.04, Yaru). The comment now sits inside the &lt;svg&gt; element; the artwork is unchanged. (#45, reported by @dradoaica)</p>

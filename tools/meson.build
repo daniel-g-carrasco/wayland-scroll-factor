@@ -1,8 +1,8 @@
 wsf_inc = include_directories('../src')
 
-executable(
+wsf_cli = executable(
   'wsf',
-  ['wsf.c', '../src/wsf_config.c', '../src/wsf_proc.c'],
+  ['wsf.c', 'wsf_session.c'] + wsf_common,
   include_directories: wsf_inc,
   dependencies: [dl_dep],
   c_args: [wsf_libdir_define, wsf_version_define],

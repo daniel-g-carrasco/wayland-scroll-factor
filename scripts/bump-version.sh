@@ -159,6 +159,7 @@ spec_entry | insert_after "$SPEC" '^%changelog$'
 meta_entry | insert_after "$META" '^  <releases>$'
 replace_once "$CHANGELOG" "s/^## \[Unreleased\]\$/## [$NEW] - $DATE/" "## [Unreleased]"
 replace_once "$README" "s/Current release: $CUR_RE\./Current release: $NEW./" "Current release: $CURRENT."
+replace_once "$README" "s/^version=\"$CUR_RE\"$/version=\"$NEW\"/" "version=\"$CURRENT\" in the Debian example"
 tmp="$(mktemp)"
 { deb_entry; cat "$DEBCL"; } > "$tmp" && mv "$tmp" "$DEBCL"
 

@@ -25,6 +25,9 @@
 #endif
 
 #include "wsf_config.h"
+#include "wsf_ld_preload.h"
+#include <float.h>
+#include <math.h>
 #include "wsf_proc.h"
 
 /*
@@ -113,12 +116,11 @@ static bool wsf_is_gnome_shell = false;
 static bool wsf_scroll_active = false;
 static bool wsf_gesture_active = false;
 /*
- * The four effective factors are the only state written AFTER init: the
+ * The four effective factors are published by the reload guard: the
  * live-reload path (wsf_reload_factors_if_needed) updates them from
  * whichever thread next calls an interposed libinput getter, while other
- * getter calls read them. _Atomic makes that reader/writer overlap a
- * defined relaxed access instead of a C11 data race — this library runs
- * inside the compositor, so "benign on x86" is not a good enough excuse.
+ * getter calls read them. Atomic loads keep this reader/writer overlap
+ * defined, including when a getter skips a concurrent reload.
  */
 static _Atomic double wsf_scroll_vertical_factor = WSF_FACTOR_DEFAULT;
 static _Atomic double wsf_scroll_horizontal_factor = WSF_FACTOR_DEFAULT;
@@ -349,114 +351,39 @@ static bool wsf_timespec_equal(struct timespec a, struct timespec b) {
 	return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
 }
 
-static const char *wsf_basename(const char *path) {
-	const char *slash = strrchr(path, '/');
-
-	if (slash == NULL) {
-		return path;
-	}
-
-	return slash + 1;
-}
-
-static bool wsf_is_self_preload_entry(const char *entry, const char *self_path) {
-	if (entry == NULL || entry[0] == '\0') {
-		return false;
-	}
-
-	if (self_path != NULL && self_path[0] != '\0' && strcmp(entry, self_path) == 0) {
-		return true;
-	}
-
-	return strcmp(wsf_basename(entry), "libwsf_preload.so") == 0;
-}
-
 static void wsf_prune_ld_preload_env(void) {
-	Dl_info info;
 	const char *preload = getenv("LD_PRELOAD");
-	char *copy = NULL;
-	char *filtered = NULL;
-	char *cursor = NULL;
-	size_t filtered_len = 0;
-	bool changed = false;
-
-	if (preload == NULL || preload[0] == '\0') {
+	if (preload == NULL || *preload == '\0') {
 		return;
 	}
-
-	if (!wsf_active && wsf_env_truthy("WSF_DEFER_PRUNE_UNTIL_TARGET")) {
+	/* GNOME Session imports its environment into the user manager
+	 * before starting Shell. Keep the preload through these two launchers. */
+	if (!wsf_active && (wsf_proc_matches("gnome-session") ||
+		wsf_proc_matches("gnome-session-binary") ||
+		wsf_env_truthy("WSF_DEFER_PRUNE_UNTIL_TARGET"))) {
 		wsf_debug_log("keeping LD_PRELOAD until a configured target process loads");
 		return;
 	}
 
-	if (dladdr((void *) wsf_init_internal, &info) == 0 ||
-		info.dli_fname == NULL || info.dli_fname[0] == '\0') {
+	Dl_info info;
+	if (dladdr((void *) wsf_init_internal, &info) == 0) {
 		return;
 	}
 
-	copy = strdup(preload);
-	filtered = calloc(strlen(preload) + 1, 1);
-	if (copy == NULL || filtered == NULL) {
-		free(copy);
-		free(filtered);
+	size_t size = strlen(preload) + 1;
+	char *filtered = malloc(size);
+	unsigned removed;
+	if (filtered == NULL) {
 		return;
 	}
-
-	cursor = copy;
-	while (*cursor != '\0') {
-		char *token = NULL;
-		size_t token_len = 0;
-
-		while (*cursor == ':' || isspace((unsigned char) *cursor)) {
-			cursor++;
-		}
-		if (*cursor == '\0') {
-			break;
-		}
-
-		token = cursor;
-		while (*cursor != '\0' && *cursor != ':' &&
-			!isspace((unsigned char) *cursor)) {
-			cursor++;
-		}
-
-		if (*cursor != '\0') {
-			*cursor = '\0';
-			cursor++;
-		}
-
-		if (wsf_is_self_preload_entry(token, info.dli_fname)) {
-			changed = true;
-			continue;
-		}
-
-		token_len = strlen(token);
-		if (token_len == 0) {
-			continue;
-		}
-
-		if (filtered_len != 0) {
-			filtered[filtered_len++] = ' ';
-		}
-		memcpy(filtered + filtered_len, token, token_len);
-		filtered_len += token_len;
-		filtered[filtered_len] = '\0';
-	}
-
-	if (changed) {
-		if (filtered_len == 0) {
+	if (wsf_preload_filter(preload, info.dli_fname, filtered, size, &removed) && removed > 0) {
+		if (*filtered == '\0') {
 			unsetenv("LD_PRELOAD");
-			wsf_debug_log("removed WSF from LD_PRELOAD for child processes");
 		} else {
 			setenv("LD_PRELOAD", filtered, 1);
-			wsf_debug_log(
-				"pruned WSF from LD_PRELOAD for child processes: %s",
-				filtered
-			);
 		}
+		wsf_debug_log("pruned WSF from child LD_PRELOAD");
 	}
-
-	free(copy);
 	free(filtered);
 }
 
@@ -599,12 +526,7 @@ static bool wsf_config_watch_drain(void) {
 static void wsf_apply_effective_factors(bool log_change) {
 	struct wsf_effective_factors factors;
 
-	if (wsf_effective_factors(&factors, wsf_debug) == WSF_CONFIG_ERROR) {
-		factors.scroll_vertical = WSF_FACTOR_DEFAULT;
-		factors.scroll_horizontal = WSF_FACTOR_DEFAULT;
-		factors.pinch_zoom = WSF_FACTOR_DEFAULT;
-		factors.pinch_rotate = WSF_FACTOR_DEFAULT;
-	}
+	(void) wsf_effective_factors(&factors, wsf_debug);
 
 	wsf_scroll_vertical_factor = factors.scroll_vertical;
 	wsf_scroll_horizontal_factor = factors.scroll_horizontal;
@@ -635,14 +557,6 @@ static void wsf_reload_factors_if_needed(void) {
 		return;
 	}
 
-	now_ms = wsf_monotonic_ms();
-	throttled = wsf_last_config_check_ms != 0 &&
-		now_ms - wsf_last_config_check_ms < 250;
-
-	/* Between stat ticks only the watch can report a change. */
-	if (throttled && wsf_config_watch_fd < 0) {
-		return;
-	}
 
 	/*
 	 * Single-writer: if another thread is already inside the reload, skip
@@ -651,6 +565,16 @@ static void wsf_reload_factors_if_needed(void) {
 	 * the next call.
 	 */
 	if (atomic_flag_test_and_set(&reloading)) {
+		return;
+	}
+
+	now_ms = wsf_monotonic_ms();
+	throttled = wsf_last_config_check_ms != 0 &&
+		now_ms - wsf_last_config_check_ms < 250;
+
+	/* Between stat ticks only the watch can report a change. */
+	if (throttled && wsf_config_watch_fd < 0) {
+		atomic_flag_clear(&reloading);
 		return;
 	}
 
@@ -1197,11 +1121,18 @@ WSF_EXPORT double libinput_event_gesture_get_scale(struct libinput_event_gesture
 	}
 
 	scale = wsf_real_gesture_scale(event);
-	if (!wsf_gesture_active || wsf_pinch_zoom_factor == 1.0) {
+	const double factor = wsf_pinch_zoom_factor;
+	if (!wsf_gesture_active || factor == 1.0 ||
+		scale <= 0.0 || !isfinite(scale)) {
 		return scale;
 	}
 
-	return 1.0 + (scale - 1.0) * wsf_pinch_zoom_factor;
+	/* Scale the reciprocal when zooming out, keeping the result positive. */
+	if (scale < 1.0 && factor > 1.0) {
+		double adjusted = scale / (scale + (1.0 - scale) * factor);
+		return adjusted > 0.0 ? adjusted : DBL_TRUE_MIN;
+	}
+	return 1.0 + (scale - 1.0) * factor;
 }
 
 WSF_EXPORT double libinput_event_gesture_get_angle_delta(struct libinput_event_gesture *event) {
@@ -1226,9 +1157,10 @@ WSF_EXPORT double libinput_event_gesture_get_angle_delta(struct libinput_event_g
 	}
 
 	delta = wsf_real_gesture_angle_delta(event);
-	if (!wsf_gesture_active || wsf_pinch_rotate_factor == 1.0) {
+	const double factor = wsf_pinch_rotate_factor;
+	if (!wsf_gesture_active || factor == 1.0) {
 		return delta;
 	}
 
-	return delta * wsf_pinch_rotate_factor;
+	return delta * factor;
 }

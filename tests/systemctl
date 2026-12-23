@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Isolated test manager, with generated and imported variables kept apart."""
+
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import time
+
+home = Path(os.environ["HOME"])
+assert os.environ["WSF_TEST_HOME"] == str(home)
+assert not os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+assert sys.argv[1] == "--user"
+state_path = home / "manager.json"
+state = {"generated": {}, "imported": {}}
+if state_path.exists():
+    state = json.loads(state_path.read_text())
+generated = state["generated"]
+imported = state["imported"]
+
+if os.environ.get("MOCK_BUS_FAIL"):
+    sys.exit(1)
+
+command = sys.argv[2]
+if command == "show-environment":
+    for key, value in (generated | imported).items():
+        if os.environ.get("MOCK_DOLLAR_QUOTES") and key in ("HOME", "XDG_CONFIG_HOME", "LD_PRELOAD"):
+            value = value.replace("\\", "\\\\").replace("'", "\\'")
+            print(f"{key}=$'{value}'")
+        else:
+            print(f"{key}={shlex.quote(value)}")
+    sys.exit(0)
+
+if command == "daemon-reload":
+    if os.environ.get("MOCK_RELOAD_FAIL"):
+        sys.exit(1)
+    if os.environ.get("MOCK_RELOAD_BARRIER"):
+        (home / "reload-ready").touch()
+        until = time.monotonic() + 8
+        while not (home / "reload-continue").exists():
+            if time.monotonic() >= until:
+                sys.exit(1)
+            time.sleep(0.01)
+    startup_home = str(home / ".config")
+    config_home = (
+        startup_home if os.environ.get("MOCK_GENERATOR_STARTUP_HOME")
+        else imported.get("XDG_CONFIG_HOME", startup_home)
+    )
+    generated.clear()
+    generator = os.environ.get("WSF_TEST_GENERATOR")
+    if generator:
+        output = subprocess.check_output(
+            [generator], text=True, env=os.environ | {"XDG_CONFIG_HOME": config_home}
+        )
+        lines = output.splitlines()
+    else:
+        lines = []
+        for source in sorted((Path(config_home) / "environment.d").glob("*.conf")):
+            lines.extend(source.read_text().splitlines())
+    for line in lines:
+        if line.lstrip().startswith(("#", ";")) or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+            value = value[1:-1]
+        generated[key.strip()] = value
+elif command == "set-environment":
+    if os.environ.get("MOCK_WRITE_FAIL"):
+        sys.exit(1)
+    for assignment in sys.argv[3:]:
+        key, value = assignment.split("=", 1)
+        imported[key] = value
+elif command == "unset-environment":
+    if os.environ.get("MOCK_WRITE_FAIL"):
+        sys.exit(1)
+    for key in sys.argv[3:]:
+        imported.pop(key, None)
+else:
+    sys.exit(2)
+
+state_path.write_text(json.dumps(state))
