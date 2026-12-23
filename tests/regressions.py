@@ -187,6 +187,19 @@ class Regressions(unittest.TestCase):
         self.assertTrue(selected.exists())
         self.assertTrue(self.status()["preload_available"])
 
+    def test_status_distinguishes_two_existing_preload_files(self):
+        manager_config = self.home / "manager"
+        selected = manager_config / "environment.d" / self.env_file.name
+        self.manager("set-environment", f"XDG_CONFIG_HOME={manager_config}")
+        for current, legacy in ((True, False), (False, True), (True, True)):
+            with self.subTest(current=current, legacy=legacy):
+                for path, enabled in ((selected, current), (self.env_file, legacy)):
+                    self.write(path, f"LD_PRELOAD={LIBRARY if enabled else 'libm.so.6'}\n")
+                state = self.status()
+                self.assertEqual(state["preload_configured_matches"], current)
+                self.assertEqual(state["preload_other_libraries"], not current)
+                self.assertEqual(state["preload_legacy_configured"], legacy)
+
     def test_manager_dollar_quotes_are_literal_for_bracketed_paths(self):
         manager_config = self.home / "config[1]"
         manager_config.mkdir()

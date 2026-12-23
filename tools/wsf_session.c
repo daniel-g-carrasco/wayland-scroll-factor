@@ -314,19 +314,19 @@ static const char *effective_base(const struct wsf_manager *manager, const char 
 		manager->config_home : legacy;
 }
 
-void wsf_session_read(struct wsf_session *state, const char *library) {
-	*state = (struct wsf_session) {0};
-	manager_read(&state->manager);
-	char legacy[PATH_MAX];
-	if (state->manager.undecodable_key != NULL || !legacy_base(legacy) ||
-		!env_path(state->path, effective_base(&state->manager, legacy))) {
-		state->file_error = true;
+static void read_preload_status(struct wsf_session *state, const char *path,
+	const char *library, bool legacy) {
+	struct env_file env;
+	if (!env_file_read(path, &env, false)) {
+		if (!legacy) {
+			state->file_error = true;
+		}
 		return;
 	}
-	struct env_file env;
-	state->present = lstat(state->path, &(struct stat) {0}) == 0;
-	state->file_error = !env_file_read(state->path, &env, false);
-	if (!state->file_error) {
+
+	if (legacy) {
+		state->legacy_configured = wsf_preload_contains(env.preload, NULL);
+	} else {
 		state->configured = wsf_preload_contains(env.preload, NULL) ||
 			(library != NULL && wsf_preload_contains(env.preload, library));
 		char foreign[WSF_ENV_VALUE_MAX];
@@ -338,13 +338,29 @@ void wsf_session_read(struct wsf_session *state, const char *library) {
 		} else {
 			state->file_error = true;
 		}
-		free(env.file.data);
 	}
+	free(env.file.data);
+}
+
+void wsf_session_read(struct wsf_session *state, const char *library) {
+	*state = (struct wsf_session) {0};
+	manager_read(&state->manager);
+	char legacy[PATH_MAX];
+	if (state->manager.undecodable_key != NULL || !legacy_base(legacy)) {
+		state->file_error = true;
+		return;
+	}
+	const char *base = effective_base(&state->manager, legacy);
+	if (!env_path(state->path, base)) {
+		state->file_error = true;
+		return;
+	}
+	state->present = lstat(state->path, &(struct stat) {0}) == 0;
+	read_preload_status(state, state->path, library, false);
+
 	char legacy_path[PATH_MAX];
-	if (!same_env_directory(legacy, effective_base(&state->manager, legacy)) &&
-		env_path(legacy_path, legacy) && env_file_read(legacy_path, &env, false)) {
-		state->legacy_configured = wsf_preload_contains(env.preload, NULL);
-		free(env.file.data);
+	if (!same_env_directory(legacy, base) && env_path(legacy_path, legacy)) {
+		read_preload_status(state, legacy_path, library, true);
 	}
 }
 
