@@ -50,17 +50,17 @@ class WsfWindow(Adw.ApplicationWindow):
 
         self._cli_path = self._find_wsf()
         self._version = self._get_version()
-        self._debounce_ids = {}
+        self._debounce_id = 0
+        self._pending_factors = {}
+        self._sliders = {}
         self._loading = True
-        self._gnome_preload_active = False
+        self._status = {}
+        self.connect("close-request", self._on_close_request)
 
         self._toast_overlay = Adw.ToastOverlay()
         self.set_content(self._toast_overlay)
         self._last_apply_toast_at = 0
         self._last_status_toast_at = 0
-
-        toolbar_view = Adw.ToolbarView()
-        self._toast_overlay.set_child(toolbar_view)
 
         header = Adw.HeaderBar()
         window_title = Adw.WindowTitle(title="Wayland Scroll Factor")
@@ -78,10 +78,19 @@ class WsfWindow(Adw.ApplicationWindow):
         header.pack_end(menu_button)
 
         about_action = Gio.SimpleAction.new("about", None)
+        about_action.set_enabled(hasattr(Adw, "AboutDialog") or hasattr(Adw, "AboutWindow"))
         about_action.connect("activate", self._on_about)
         self.add_action(about_action)
 
-        toolbar_view.add_top_bar(header)
+        if hasattr(Adw, "ToolbarView"):
+            layout = Adw.ToolbarView()
+            layout.add_top_bar(header)
+            set_page = layout.set_content
+        else:
+            layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            layout.append(header)
+            set_page = layout.append
+        self._toast_overlay.set_child(layout)
 
         if not self._cli_path:
             status = Adw.StatusPage()
@@ -90,16 +99,16 @@ class WsfWindow(Adw.ApplicationWindow):
             status.set_description(
                 "Install the CLI and ensure it is in PATH (e.g. ~/.local/bin)."
             )
-            toolbar_view.set_content(status)
+            set_page(status)
             self._loading = False
             return
 
         # Adw.PreferencesPage gives the HIG layout for free: boxed-list
         # groups, content clamp, scrolling.
         page = Adw.PreferencesPage()
-        toolbar_view.set_content(page)
+        page.set_vexpand(True)
+        set_page(page)
 
-        self._sliders = {}
         # One shared width for the scale+spin+undo cluster of every row:
         # without this each ActionRow splits its own leftover space and
         # the four sliders end up with four different lengths.
@@ -146,6 +155,7 @@ class WsfWindow(Adw.ApplicationWindow):
 
         spin = Gtk.SpinButton(adjustment=adjustment, climb_rate=0.05, digits=2)
         spin.set_numeric(True)
+        spin.set_update_policy(Gtk.SpinButtonUpdatePolicy.IF_VALID)
         spin.set_valign(Gtk.Align.CENTER)
         spin.set_width_chars(4)
         self._set_accessible_name(spin, f"{title} value")
@@ -166,7 +176,11 @@ class WsfWindow(Adw.ApplicationWindow):
         row.set_activatable(False)
 
         adjustment.connect("value-changed", self._on_adjustment_changed, key)
-        self._sliders[key] = {"adjustment": adjustment, "undo": undo}
+        self._sliders[key] = {
+            "adjustment": adjustment, "undo": undo, "row": row,
+            "spin": spin, "displayed": spin.get_text(),
+        }
+        spin.connect("value-changed", self._on_spin_value_changed, key)
         self._sync_undo_visibility(key)
         return row
 
@@ -220,54 +234,104 @@ class WsfWindow(Adw.ApplicationWindow):
 
     def _on_adjustment_changed(self, adjustment, key):
         self._sync_undo_visibility(key)
-        if self._loading:
+        if self._loading or not self._supports_writes:
             return
         self._schedule_apply(key, adjustment.get_value())
 
     def _schedule_apply(self, key, value):
-        if key in self._debounce_ids:
-            GLib.source_remove(self._debounce_ids[key])
+        self._pending_factors[key] = value
+        if self._debounce_id:
+            GLib.source_remove(self._debounce_id)
+        self._debounce_id = GLib.timeout_add(DEBOUNCE_MS, self._apply_after_delay)
 
-        def _apply():
-            self._debounce_ids.pop(key, None)
-            self._apply_factor(key, value)
+    def _apply_after_delay(self):
+        self._debounce_id = 0
+        self._flush_factors()
+        return GLib.SOURCE_REMOVE
+
+    def _flush_factors(self):
+        if self._debounce_id:
+            GLib.source_remove(self._debounce_id)
+            self._debounce_id = 0
+        if not self._pending_factors:
+            return True
+
+        args = ["set"]
+        changed = tuple(self._pending_factors)
+        for key, value in self._pending_factors.items():
+            args.extend((CLI_MAP[key], f"{value:.4f}"))
+        self._pending_factors.clear()
+        result = self._run_wsf(args)
+        self._refresh_all()
+        if not result or result.returncode:
+            self._show_toast(
+                (result.stderr.strip() if result else "") or "Failed to save factors."
+            )
             return False
 
-        self._debounce_ids[key] = GLib.timeout_add(DEBOUNCE_MS, _apply)
+        status = self._status
+        confirmed_shell = (
+            status.get("gnome_shell_same_session")
+            and status.get("gnome_shell_library_mapped")
+            and not status.get("gnome_shell_library_deleted")
+        )
+        if confirmed_shell and any(self._factor_overridden(key) for key in changed):
+            message = "Saved. The GNOME Shell environment overrides some of these settings."
+        elif status.get("preload_available") and not confirmed_shell:
+            message = "Saved. Log out and back in to load WSF."
+        elif status.get("preload_configured") and not status.get("preload_available"):
+            message = "Saved. Check the user manager before logging in again."
+        else:
+            message = "Saved."
+        self._show_apply_toast(message)
+        return True
 
-    def _apply_factor(self, key, value):
-        flag = CLI_MAP.get(key)
-        if flag is None:
-            return
-        result = self._run_wsf(["set", flag, f"{value:.4f}"])
-        if not result:
-            self._show_toast("wsf not found. Install the CLI first.")
-            return
-        if result.returncode == 0:
-            if self._gnome_preload_active:
-                self._show_apply_toast("Saved. Applies from the next gesture.")
-            else:
-                self._show_apply_toast("Saved. Log out and back in to activate.")
-            return
-        self._show_toast(result.stderr.strip() or "Failed to apply settings.")
+    def _on_spin_value_changed(self, spin, key):
+        self._sliders[key]["displayed"] = spin.get_text()
+
+    def _on_close_request(self, *_args):
+        if self._supports_writes:
+            for slider in self._sliders.values():
+                spin = slider["spin"]
+                # Updating an untouched control would round its stored factor to
+                # the number of digits displayed by the spin button.
+                if spin.get_text() != slider["displayed"]:
+                    spin.update()
+        return not self._flush_factors()
 
     def _on_enabled_toggled(self, *_args):
-        if self._loading:
+        if self._loading or not self._supports_writes:
             return
-        cmd = "enable" if self._enable_getter() else "disable"
+        requested = self._enable_getter()
+        if requested == bool(self._status.get("enabled", False)):
+            # Resetting a switch from inside notify::active can emit another
+            # notification after the status refresh returns.
+            return
+        cmd = "enable" if requested else "disable"
         result = self._run_wsf([cmd])
-        if not result:
-            self._show_toast("wsf not found. Install the CLI first.")
-            return
-        if result.returncode == 0:
-            self._show_apply_toast("Applied. Log out and back in for the change to take effect.")
-            return
-        self._show_toast(result.stderr.strip() or "Failed to change status.")
+        self._refresh_all()
+        if not result or result.returncode:
+            self._show_toast(
+                (result.stderr.strip() if result else "") or "Failed to change preload status."
+            )
+        elif self._status:
+            self._show_apply_toast(
+                "Preload available. Log out and back in to load it."
+                if cmd == "enable" else "Preload cleared for new sessions. Log out to unload it."
+            )
 
     # ── CLI plumbing ─────────────────────────────────────────────────
 
+    @property
+    def _supports_writes(self):
+        return "preload_configured" in self._status and isinstance(
+            self._status.get("saved_factors"), dict
+        )
+
     def _run_wsf(self, args):
-        if not self._cli_path:
+        if not self._cli_path or (
+            args[0] in ("set", "enable", "disable") and not self._supports_writes
+        ):
             return None
         try:
             return subprocess.run(
@@ -322,6 +386,9 @@ class WsfWindow(Adw.ApplicationWindow):
             about.present()
 
     def _find_wsf(self):
+        sibling = os.path.join(os.path.dirname(os.path.realpath(__file__)), "wsf")
+        if os.path.isfile(sibling) and os.access(sibling, os.X_OK):
+            return sibling
         path = shutil.which("wsf")
         if path:
             return path
@@ -333,40 +400,75 @@ class WsfWindow(Adw.ApplicationWindow):
 
     # ── status refresh ───────────────────────────────────────────────
 
+    def _factor_overridden(self, key):
+        mask = self._status.get("gnome_shell_factor_overrides", 0)
+        return bool(mask & (1 << tuple(CLI_MAP).index(key)))
+
     def _refresh_all(self):
         result = self._run_wsf(["status", "--json"])
-        if not result or result.returncode != 0:
+        data = None
+        if result and result.returncode == 0:
+            try:
+                data = json.loads(result.stdout)
+            except json.JSONDecodeError:
+                pass
+
+        self._status = data if isinstance(data, dict) else {}
+        self._loading = True
+        if not isinstance(data, dict):
+            self._enabled_row.set_subtitle("Preload status unavailable")
+            self._enable_sensitive(False)
+            for slider in self._sliders.values():
+                slider["row"].set_sensitive(False)
+            self._loading = False
             self._show_status_error_toast("Unable to read status from wsf.")
             return
-        try:
-            data = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            self._show_status_error_toast("Invalid status response from wsf.")
-            return
 
-        factors = data.get("factors", data)
-        self._gnome_preload_active = bool(data.get("gnome_shell_library_mapped", False))
+        supports_edit = self._supports_writes
+        factors = data.get("saved_factors", data.get("factors", data))
+        config_ok = data.get("config_status") != "error"
+        confirmed_shell = (
+            data.get("gnome_shell_same_session")
+            and data.get("gnome_shell_library_mapped")
+        )
+        for key, slider in self._sliders.items():
+            value = self._pending_factors.get(key, factors.get(f"{key}_factor", DEFAULT_FACTOR))
+            if config_ok:
+                self._set_slider_value(key, value)
+            slider["row"].set_sensitive(config_ok and supports_edit)
+            if not supports_edit:
+                subtitle = "Update wsf to edit factors safely"
+            elif not config_ok:
+                subtitle = "Saved factor unavailable"
+            elif confirmed_shell and self._factor_overridden(key):
+                subtitle = "Overridden by the GNOME Shell environment"
+            else:
+                subtitle = ""
+            slider["row"].set_subtitle(subtitle)
 
-        self._loading = True
-        self._set_slider_value(
-            "scroll_vertical", factors.get("scroll_vertical_factor", DEFAULT_FACTOR)
-        )
-        self._set_slider_value(
-            "scroll_horizontal", factors.get("scroll_horizontal_factor", DEFAULT_FACTOR)
-        )
-        self._set_slider_value(
-            "pinch_zoom", factors.get("pinch_zoom_factor", DEFAULT_FACTOR)
-        )
-        self._set_slider_value(
-            "pinch_rotate", factors.get("pinch_rotate_factor", DEFAULT_FACTOR)
-        )
-        self._enable_setter(bool(data.get("enabled", False)))
-        if self._gnome_preload_active:
-            self._enabled_row.set_subtitle("Preload is active in this session")
+        enabled = bool(data.get("enabled", False))
+        available = data.get("preload_available", data.get("user_manager_preload_matches", False))
+        self._enable_setter(enabled)
+        self._enable_sensitive(supports_edit and not data.get("env_file_error", False))
+        if not supports_edit:
+            subtitle = "Update wsf to change the preload safely"
+        elif data.get("env_file_error"):
+            subtitle = "Environment file needs review"
+        elif not data.get("user_manager_readable", True):
+            subtitle = "User manager status unavailable"
+        elif confirmed_shell and data.get("gnome_shell_library_deleted"):
+            subtitle = "GNOME Shell has mapped a removed library"
+        elif confirmed_shell and not available:
+            subtitle = "GNOME Shell still has WSF mapped"
+        elif confirmed_shell:
+            subtitle = "WSF is mapped in this GNOME session"
+        elif available:
+            subtitle = "Available for the next login"
+        elif enabled:
+            subtitle = "Configured preload needs review"
         else:
-            self._enabled_row.set_subtitle(
-                "Enable or disable requires logging out and back in"
-            )
+            subtitle = "Disabled for new sessions"
+        self._enabled_row.set_subtitle(subtitle)
         self._loading = False
 
     # ── toasts ───────────────────────────────────────────────────────

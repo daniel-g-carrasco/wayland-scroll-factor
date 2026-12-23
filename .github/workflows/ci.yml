@@ -36,6 +36,7 @@ jobs:
             gir1.2-gdkpixbuf-2.0 \
             librsvg2-common \
             libgtk-4-1 \
+            libgtk-4-bin \
             libadwaita-1-0 \
             desktop-file-utils \
             appstream \
@@ -84,11 +85,11 @@ jobs:
             --inline-suppr --error-exitcode=2 --quiet -I src \
             -DWSF_LIBDIR='"/usr/lib/wayland-scroll-factor"' \
             -DWSF_VERSION='"0.0.0"' \
-            src/ tools/wsf.c
+            src/ tools/*.c
 
       - name: Build (warnings are errors)
         run: |
-          meson setup build --prefix=/usr --buildtype=release --werror
+          meson setup build --prefix=/usr --buildtype=release --werror -Dregression_tests=true
           meson compile -C build
 
       - name: Validate installed metadata inputs
@@ -106,17 +107,29 @@ jobs:
         # The module is unsupported but must keep compiling; its session
         # desktop is only generated in a -Dhyprland=enabled build.
         run: |
-          meson setup build-hypr --prefix=/usr --buildtype=release --werror -Dhyprland=enabled
+          meson setup build-hypr --prefix=/usr --buildtype=release --werror -Dregression_tests=true -Dhyprland=enabled
           meson compile -C build-hypr
           grep '^Exec=' build-hypr/data/wayland-scroll-factor-hyprland.desktop
           grep '^DesktopNames=Hyprland' build-hypr/data/wayland-scroll-factor-hyprland.desktop
 
-      - name: Exercise CLI config I/O
+      - name: Run isolated regressions
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PYTHONDONTWRITEBYTECODE: "1"
         run: |
-          mkdir -p "$RUNNER_TEMP/wsf-home"
-          HOME="$RUNNER_TEMP/wsf-home" ./build/tools/wsf set 0.35
-          HOME="$RUNNER_TEMP/wsf-home" ./build/tools/wsf get --json | grep 'scroll_vertical_factor'
-          HOME="$RUNNER_TEMP/wsf-home" ./build/tools/wsf status --json | grep '"config"'
+          meson test -C build --print-errorlogs
+          meson test -C build-hypr --print-errorlogs
+          python3 tests/gui.py gui/wsf_gui.py build/tools/wsf build/src/libwsf_preload.so build/tests/gnome-shell
+
+      - name: Check package checksums
+        run: |
+          mkdir -p "$RUNNER_TEMP/package-artifacts"
+          printf '%s\n' deb > "$RUNNER_TEMP/package-artifacts/example build.deb"
+          printf '%s\n' rpm > "$RUNNER_TEMP/package-artifacts/example.rpm"
+          bash scripts/package-checksums.sh "$RUNNER_TEMP/package-artifacts"
+          bash scripts/package-checksums.sh "$RUNNER_TEMP/package-artifacts"
+          test "$(wc -l < "$RUNNER_TEMP/package-artifacts/SHA256SUMS")" -eq 2
+          ! grep -Fq SHA256SUMS "$RUNNER_TEMP/package-artifacts/SHA256SUMS"
 
   distro-smoke:
     name: Distro smoke (${{ matrix.target }})

@@ -17,7 +17,7 @@ if [ -n "$EXPECTED" ] && ! [[ "$EXPECTED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 2
 fi
 
-NAMES=(meson.build "rpm spec" "debian changelog" metainfo CHANGELOG.md README.md)
+NAMES=(meson.build "rpm spec" "debian changelog" metainfo CHANGELOG.md README.md "README Debian example")
 declare -A FOUND
 FOUND[meson.build]="$(sed -n "s/^  version: '\([0-9.]*\)',\$/\1/p" meson.build)"
 FOUND["rpm spec"]="$(sed -n 's/^Version: *\([0-9.]*\)$/\1/p' packaging/rpm/wayland-scroll-factor.spec)"
@@ -25,6 +25,8 @@ FOUND["debian changelog"]="$(sed -n '1s/^wayland-scroll-factor (\([0-9.]*\)-[0-9
 FOUND[metainfo]="$(grep -m1 -o '<release version="[0-9.]*"' data/io.github.danielgrasso.WaylandScrollFactor.metainfo.xml | sed 's/.*"\(.*\)"/\1/')"
 FOUND[CHANGELOG.md]="$(grep -m1 -o '^## \[[0-9][0-9.]*\]' CHANGELOG.md | tr -d '#[] ')"
 FOUND[README.md]="$(sed -n 's/.*Current release: \([0-9.]*\)\..*/\1/p' README.md | head -n 1)"
+
+FOUND["README Debian example"]="$(sed -n 's/^version="\([0-9.]*\)"$/\1/p' README.md)"
 
 REF="${EXPECTED:-${FOUND[meson.build]}}"
 bad=0
@@ -62,4 +64,4 @@ if [ "$bad" != 0 ]; then
   fi
   exit 1
 fi
-echo "version ${REF}: all six agree"
+echo "version ${REF}: all version fields agree"

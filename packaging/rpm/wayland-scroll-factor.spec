@@ -1,5 +1,5 @@
 Name:           wayland-scroll-factor
-Version:        1.0.4
+Version:        1.0.5
 Release:        1%{?dist}
 Summary:        Touchpad scroll and gesture tuning for Wayland
 
@@ -56,6 +56,21 @@ appstreamcli validate --no-net data/io.github.danielgrasso.WaylandScrollFactor.m
 %{_datadir}/icons/hicolor/512x512/apps/io.github.danielgrasso.WaylandScrollFactor.png
 
 %changelog
+* Wed Dec 23 2026 Daniel Grasso <daniel@the-empty.place> - 1.0.5-1
+- Clear the user preload before source removal, including multiarch
+  installs, and preserve other libraries, directives and saved
+  factors. Remove stale entries under the same lock used to check
+  and remove installation files.
+- Keep WSF in the GNOME Session launcher environment so Shell can
+  load it alongside other preload libraries.
+- Keep amplified pinch zoom-out scales positive and serialize factor
+  writes.
+- Save pending GUI changes on close, refresh after errors, and support
+  libadwaita 1.2.
+- Apply the same effective vertical scroll factor from both Hyprland
+  commands and report live application failures.
+- Update the Debian download example and verify package checksums
+  without including the checksum manifest itself.
 * Sat Nov 07 2026 Daniel Grasso <daniel@the-empty.place> - 1.0.4-1
 - Icon: the SVG app icon opened with a comment before the `<svg>`
   tag, and gdk-pixbuf did not recognise it as an image, so GNOME

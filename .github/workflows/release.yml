@@ -50,10 +50,7 @@ jobs:
             scripts/test-packages.sh all
 
       - name: Generate checksums
-        run: |
-          cd package-artifacts
-          find . -maxdepth 1 -type f -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS
-          cat SHA256SUMS
+        run: bash scripts/package-checksums.sh package-artifacts
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

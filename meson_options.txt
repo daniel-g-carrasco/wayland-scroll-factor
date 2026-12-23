@@ -4,3 +4,10 @@ option(
   value: 'disabled',
   description: 'Unsupported Hyprland add-on module'
 )
+
+option(
+  'regression_tests',
+  type: 'boolean',
+  value: false,
+  description: 'Build and run isolated development regression tests'
+)

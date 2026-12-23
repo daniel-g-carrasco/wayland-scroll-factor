@@ -39,7 +39,9 @@ The GUI and CLI both write the same config. They do not duplicate input logic.
 GNOME does not expose a native touchpad scroll speed setting. WSF therefore uses
 a guarded user-level preload backend.
 
-Activation:
+Activation uses the updated CLI from this checkout. For an existing
+environment file created with an older CLI, see
+[manual recovery](install.md#recover-without-the-cli-or-user-bus) first.
 
 ```bash
 wsf enable
@@ -65,11 +67,14 @@ The preload library then:
 3. Resolves libinput symbols with `dlsym(RTLD_NEXT, ...)`.
 4. Scales GNOME/Mutter continuous scroll through
    `libinput_event_pointer_get_scroll_value()`. Mutter 50 uses that path for
-   finger/continuous scroll and keeps wheel scroll on the v120 path, so mouse
-   wheel behavior remains unscaled.
-5. Scales pinch zoom/rotate values.
-6. Removes WSF from `LD_PRELOAD` in the process environment after loading, so
-   child applications do not inherit the preload.
+   finger scroll and continuous scroll, including continuous scrolling from
+   a configured mouse button. Both use the same vertical and horizontal
+   factors. The v120 wheel path keeps its original values.
+5. Scales pinch zoom/rotate values. For zoom-out with factors above 1,
+   scaling the reciprocal keeps the gesture scale positive.
+6. Removes WSF from `LD_PRELOAD` after loading so child applications do not
+   inherit it. `gnome-session` and `gnome-session-binary` retain the value
+   while passing the environment to the user manager that starts Shell.
 
 Once loaded, WSF checks the config file again while handling libinput gesture
 events. Factor changes should not require another logout, but they are not a
@@ -84,8 +89,10 @@ re-read only after a change is reported. A `stat()` of the config at most every 
 for cases inotify cannot see, such as edits made from another machine on a
 network home.
 
-The CLI writes the config through a temporary file and atomic rename, so the
-preload never observes a half-written config.
+The CLI serializes updates with a lock, preserves comments and unknown keys,
+and replaces the config through an atomic rename. The preload can read a
+complete snapshot during an update. A writer stops if it cannot read or lock
+the file, or if it encounters a symlink, hard link, or detected external edit.
 
 Config values are parsed with the C numeric locale regardless of the process
 locale. This matters because GNOME Shell may run with a locale that uses a
@@ -93,17 +100,22 @@ comma decimal separator, while the WSF config format intentionally uses ASCII
 decimal values such as `0.0500`.
 
 If the generated environment file is missing, commented out, points to an old
-WSF install path, or has not been picked up by `systemd --user`, use:
+WSF install path, or has not been picked up by `systemd --user`, use the updated
+CLI from this checkout. The released 1.0.4 command can rewrite the whole
+environment file; use [manual recovery](install.md#recover-without-the-cli-or-user-bus)
+when working with that executable and an existing configuration.
 
 ```bash
 wsf repair
 ```
 
-`wsf repair` computes the effective final `LD_PRELOAD=` assignment, removes
-stale WSF preload entries, preserves unrelated preload entries, writes the exact
-installed `libwsf_preload.so` path, and reloads the user manager. It does not
-hot-patch a running GNOME Shell process; logout/login is still required if
-`gnome-shell` started without WSF.
+`wsf repair` reads the existing literal `LD_PRELOAD` assignment, replaces
+stale WSF entries with the installed library, preserves other entries and
+directives, and checks the user manager after reloading. See
+[recovery](install.md#recover-without-the-cli-or-user-bus) for externally
+managed or ambiguous assignments. The library mapping in `wsf status` is
+evidence of loading in the reported process. Session identity may be
+unavailable, and gesture handling must be checked with a gesture.
 
 ## Hyprland Scroll Flow
 

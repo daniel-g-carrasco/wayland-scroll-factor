@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 The format is inspired by Keep a Changelog and follows Semantic Versioning for tags.
 
+## [1.0.5] - 2026-12-23
+
+### Fixed
+
+- Clear the user preload before source removal, including multiarch installs,
+  and preserve other libraries, directives and saved factors. Remove stale
+  entries under the same lock used to check and remove installation files.
+- Keep WSF in the GNOME Session launcher environment so Shell can load it
+  alongside other preload libraries.
+- Keep amplified pinch zoom-out scales positive and serialize factor writes.
+- Save pending GUI changes on close, refresh after errors, and support
+  libadwaita 1.2.
+- Apply the same effective vertical scroll factor from both Hyprland commands
+  and report live application failures.
+- Update the Debian download example and verify package checksums without
+  including the checksum manifest itself.
+
 ## [1.0.4] - 2026-11-07
 
 ### Fixed

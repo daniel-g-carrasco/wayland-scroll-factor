@@ -248,3 +248,10 @@ Findings:
   Hyprland gesture hooks.
 
 See also: [`how-it-works.md`](how-it-works.md).
+
+`wsf set` and `wsf apply` both use the effective vertical factor for the
+single native scroll setting. A config containing only pinch preferences
+leaves native scroll at the compositor's current value. If a live application
+fails after `set`, the
+saved preferences remain available for the next `wsf apply` and the command
+reports the failure.

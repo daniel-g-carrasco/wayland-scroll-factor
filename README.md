@@ -10,7 +10,7 @@
 <p align="center">
   <b>Tune touchpad scroll and gesture sensitivity on Wayland.</b><br>
   Built for GNOME Wayland.<br>
-  <i>Current release: 1.0.4.</i>
+  <i>Current release: 1.0.5.</i>
 </p>
 
 ---
@@ -95,12 +95,14 @@ There is not an official apt repository yet. For now, install the `.deb` from
 the latest GitHub Release:
 
 ```bash
-version="1.0.0"
+version="1.0.5"
 curl -LO "https://github.com/daniel-g-carrasco/wayland-scroll-factor/releases/download/v${version}/wayland-scroll-factor_${version}-1_amd64.deb"
 sudo apt install "./wayland-scroll-factor_${version}-1_amd64.deb"
 ```
 
-This currently targets `amd64`.
+The release `.deb` is built for `amd64` and requires glibc 2.38 or newer.
+Use Debian 13 or Ubuntu 24.04 or later. On Debian 12 and Ubuntu 22.04,
+[build from source](docs/install.md).
 
 ### NixOS via Flake
 
@@ -196,6 +198,14 @@ wsf-gui
 
 GNOME support uses a per-user preload backend.
 
+The commands below assume the updated CLI from this checkout. Run your chosen
+`wsf` executable without arguments to check that its usage lists
+`--remove-installation`. In the released 1.0.4 CLI, `enable`, `repair` and
+`disable` can replace or remove the entire environment file. If you have that
+CLI and an existing WSF environment file, follow the
+[manual recovery steps](docs/install.md#recover-without-the-cli-or-user-bus)
+before changing the preload.
+
 Enable it:
 
 ```bash
@@ -215,7 +225,8 @@ If diagnostics show a stale or missing preload setup:
 wsf repair
 ```
 
-Disable it:
+To disable all WSF entries from the user configuration, use the same verified
+CLI. To remove just one source installation, follow the section below instead.
 
 ```bash
 wsf disable
@@ -256,42 +267,13 @@ pinch_rotate_factor=1.00
 
 The legacy `factor=...` key is still accepted for scroll settings.
 
-## Uninstall
+## Disable and remove
 
-Package installs should be removed with the package manager used to install
-them.
-
-Arch:
-
-```bash
-yay -Rns wayland-scroll-factor
-```
-
-Fedora:
-
-```bash
-sudo dnf remove wayland-scroll-factor
-```
-
-Fedora Atomic:
-
-```bash
-sudo rpm-ostree uninstall wayland-scroll-factor
-systemctl reboot
-```
-
-Source install:
-
-```bash
-~/wayland-scroll-factor/scripts/uninstall.sh
-```
-
-Per-user state can also be removed manually:
-
-```bash
-rm -f ~/.config/environment.d/wayland-scroll-factor.conf
-rm -rf ~/.config/wayland-scroll-factor
-```
+For a source installation under your home directory, exit the graphical session
+and run the updated `./scripts/uninstall.sh` from the source checkout. It
+preserves your factor preferences and can leave a separate installation enabled.
+Use the [removal and recovery instructions](docs/install.md#disable) for system
+packages, older executables, or an unreachable user manager.
 
 ## Documentation
 
