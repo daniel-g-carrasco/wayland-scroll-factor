@@ -2,7 +2,7 @@ wsf_inc = include_directories('../src')
 
 wsf_cli = executable(
   'wsf',
-  ['wsf.c', 'wsf_session.c'] + wsf_common,
+  ['wsf.c', 'wsf_session.c', 'wsf_uninstall.c'] + wsf_common,
   include_directories: wsf_inc,
   dependencies: [dl_dep],
   c_args: [wsf_libdir_define, wsf_version_define],

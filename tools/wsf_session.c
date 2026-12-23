@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "wsf_session.h"
+#include "wsf_uninstall.h"
 #include "wsf_file.h"
 #include "wsf_ld_preload.h"
 
@@ -731,96 +732,6 @@ static bool validate_library(const char *library, char *resolved) {
 	return true;
 }
 
-static bool proper_child(const char *parent, const char *path) {
-	size_t length = strlen(parent);
-	if (strncmp(path, parent, length) != 0 || path[length] != '/') {
-		return false;
-	}
-	const char *part = path + length + 1;
-	for (;;) {
-		size_t len = strcspn(part, "/");
-		if (len == 0 || (len == 1 && part[0] == '.') ||
-			(len == 2 && part[0] == '.' && part[1] == '.')) {
-			return false;
-		}
-		if (part[len] == '\0') {
-			return true;
-		}
-		part += len + 1;
-	}
-}
-
-static bool uninstall_path(const char *prefix, const char *path, bool remove) {
-	if (!proper_child(prefix, path)) {
-		errno = EINVAL;
-		return false;
-	}
-	struct stat st;
-	if (lstat(path, &st) != 0) {
-		return errno == ENOENT;
-	}
-	char parent[PATH_MAX];
-	char resolved[PATH_MAX];
-	size_t length = (size_t) (strrchr(path, '/') - path);
-	if (length >= sizeof(parent) || !S_ISREG(st.st_mode) ||
-		st.st_uid != geteuid() || st.st_nlink != 1) {
-		errno = EPERM;
-		return false;
-	}
-	memcpy(parent, path, length);
-	parent[length] = '\0';
-	if (realpath(parent, resolved) == NULL || strcmp(parent, resolved) != 0) {
-		errno = EPERM;
-		return false;
-	}
-	if (access(parent, W_OK | X_OK) != 0) {
-		return false;
-	}
-	return !remove || unlink(path) == 0;
-}
-
-/* Called first to validate the entire installation, then to unlink it
- * while the session transaction still owns the same lock. */
-static bool uninstall_files(const char *prefix, int count, char **libraries, bool remove) {
-	static const char *const installed[] = {
-		"bin/wsf-gui", "bin/wsf-hyprland",
-		"bin/wsf-session-wrapper", "bin/wsf-start-hyprland",
-		"share/applications/io.github.danielgrasso.WaylandScrollFactor.desktop",
-		"share/wayland-sessions/wayland-scroll-factor-hyprland.desktop",
-		"share/wayland-scroll-factor/hyprland/wsf.lua",
-		"share/metainfo/io.github.danielgrasso.WaylandScrollFactor.metainfo.xml",
-		"share/icons/hicolor/scalable/apps/io.github.danielgrasso.WaylandScrollFactor.svg",
-		"share/icons/hicolor/128x128/apps/io.github.danielgrasso.WaylandScrollFactor.png",
-		"share/icons/hicolor/256x256/apps/io.github.danielgrasso.WaylandScrollFactor.png",
-		"share/icons/hicolor/512x512/apps/io.github.danielgrasso.WaylandScrollFactor.png",
-		"bin/wsf",
-	};
-	char home[PATH_MAX];
-	if (geteuid() == 0 || realpath(getenv("HOME"), home) == NULL || !proper_child(home, prefix)) {
-		fprintf(stderr, "User removal requires a prefix inside your own HOME.\n");
-		return false;
-	}
-	/* Remove the CLI last so an incomplete removal can be retried. */
-	for (int i = 0; i < count; i++) {
-		if (!uninstall_path(prefix, libraries[i], remove)) {
-			fprintf(stderr, "Cannot safely remove %s: %s\n", libraries[i], strerror(errno));
-			return false;
-		}
-	}
-	for (size_t i = 0; i < sizeof(installed) / sizeof(*installed); i++) {
-		char path[PATH_MAX];
-		if (snprintf(path, sizeof(path), "%s/%s", prefix, installed[i]) >= PATH_MAX) {
-			fprintf(stderr, "Installation path is too long.\n");
-			return false;
-		}
-		if (!uninstall_path(prefix, path, remove)) {
-			fprintf(stderr, "Cannot safely remove %s: %s\n", path, strerror(errno));
-			return false;
-		}
-	}
-	return true;
-}
-
 int wsf_session_change(const char *library, int count, char **removing,
 	const char *uninstall_prefix) {
 	char legacy[PATH_MAX];
@@ -849,6 +760,7 @@ int wsf_session_change(const char *library, int count, char **removing,
 
 	struct env_file env = {0};
 	struct env_file other = {0};
+	struct wsf_removal *removal = NULL;
 	char base[PATH_MAX];
 	char path[PATH_MAX];
 	char legacy_path[PATH_MAX];
@@ -860,8 +772,11 @@ int wsf_session_change(const char *library, int count, char **removing,
 		}
 		library = resolved_library;
 	}
-	if (uninstall_prefix != NULL && !uninstall_files(uninstall_prefix, count, removing, false)) {
-		goto done;
+	if (uninstall_prefix != NULL) {
+		removal = wsf_removal_prepare(uninstall_prefix, count, removing);
+		if (removal == NULL) {
+			goto done;
+		}
 	}
 	manager_read(&manager);
 	if (!manager_encoding_ok(&manager)) {
@@ -969,7 +884,7 @@ int wsf_session_change(const char *library, int count, char **removing,
 		goto done;
 	}
 
-	if (uninstall_prefix != NULL && !uninstall_files(uninstall_prefix, count, removing, true)) {
+	if (removal != NULL && !wsf_removal_apply(removal)) {
 		goto done;
 	}
 	if (library != NULL) {
@@ -980,6 +895,7 @@ int wsf_session_change(const char *library, int count, char **removing,
 	result = 0;
 
 done:
+	wsf_removal_free(removal);
 	free(env.file.data);
 	free(other.file.data);
 	close(lock);

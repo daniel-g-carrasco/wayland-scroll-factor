@@ -361,6 +361,10 @@ user from a login with a working user bus:
 ```
 
 The helper holds the environment lock from verification through removal.
+It rechecks the installation after reloading the user manager. If a file
+or its directory changed, inspect the reported path before retrying.
+If another file appeared during removal and restoring it would overwrite
+a newer file, the helper reports where it kept the displaced file.
 It checks `lib`, `lib64` and architecture-specific `lib/<triplet>` paths.
 If you installed with a different `PREFIX`, pass the same value. If you
 supplied a custom Meson `--libdir` outside those layouts, also pass `LIBDIR`,

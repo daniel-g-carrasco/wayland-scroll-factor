@@ -12,8 +12,19 @@
 
 #define WSF_FILE_LIMIT (64 * 1024)
 
-static bool wsf_file_owned(const struct stat *st) {
+bool wsf_file_owned(const struct stat *st) {
 	return S_ISREG(st->st_mode) && st->st_uid == geteuid() && st->st_nlink == 1;
+}
+
+bool wsf_same_inode(const struct stat *a, const struct stat *b) {
+	return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
+
+bool wsf_file_same_version(const struct stat *current, const struct stat *original) {
+	return wsf_file_owned(current) && wsf_same_inode(current, original) &&
+		current->st_size == original->st_size &&
+		current->st_ctim.tv_sec == original->st_ctim.tv_sec &&
+		current->st_ctim.tv_nsec == original->st_ctim.tv_nsec;
 }
 
 bool wsf_file_ensure_dir(const char *path) {
@@ -119,12 +130,7 @@ static bool wsf_file_unchanged(const char *path, const struct wsf_file *file) {
 	if (lstat(path, &st) < 0) {
 		return !file->present && errno == ENOENT;
 	}
-	const struct stat *original = &file->original;
-	if (file->present && wsf_file_owned(&st) &&
-		st.st_dev == original->st_dev && st.st_ino == original->st_ino &&
-		st.st_size == original->st_size &&
-		st.st_ctim.tv_sec == original->st_ctim.tv_sec &&
-		st.st_ctim.tv_nsec == original->st_ctim.tv_nsec) {
+	if (file->present && wsf_file_same_version(&st, &file->original)) {
 		return true;
 	}
 	errno = EAGAIN;

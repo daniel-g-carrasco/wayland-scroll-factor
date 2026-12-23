@@ -1,6 +1,7 @@
 """Regression tests for the shipped CLI, preload, and user uninstall script."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, ExitStack
 import json
 import math
 import os
@@ -469,9 +470,10 @@ class Regressions(unittest.TestCase):
         self.run_command([UNINSTALL], ok=False, MOCK_RELOAD_FAIL="1")
         self.assertTrue(all(path.is_file() for path in paths))
         self.manager("set-environment", f"LD_PRELOAD={paths[-1]}:libm.so.6")
-        self.run_command([UNINSTALL])
+        self.run_command([UNINSTALL], LIBDIR="lib64")
         self.assertTrue(all(not path.exists() for path in paths))
         self.assertFalse(cli.exists())
+        self.assertEqual(list(prefix.rglob(".wsf-remove-*")), [])
         value = self.status()["user_manager_ld_preload"]
         self.assertEqual(value, "libm.so.6")
         self.assertEqual(self.run_command(["/usr/bin/true"], LD_PRELOAD=value).stderr, "")
@@ -684,40 +686,77 @@ class Regressions(unittest.TestCase):
         self.assertTrue((self.home / ".local/bin/wsf").is_file())
         self.assertEqual(self.status()["user_manager_ld_preload"], f"{alias}:libm.so.6")
 
-    def test_removal_keeps_lock_through_unlink_and_queued_commands_recheck_library(self):
-        library = self.stage_user_installation()
-        self.wsf("enable", WSF_LIB_PATH=str(library))
-        waiter_env = self.env | {"WSF_LIB_PATH": str(library)}
+    @contextmanager
+    def removal_during_reload(self, *, success):
         with subprocess.Popen(
             [UNINSTALL], env=self.env | {"MOCK_RELOAD_BARRIER": "1"},
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         ) as removing:
-            deadline = time.monotonic() + 5
-            while not (self.home / "reload-ready").exists() and time.monotonic() < deadline:
-                self.assertIsNone(removing.poll())
-                time.sleep(0.01)
-            self.assertTrue((self.home / "reload-ready").exists())
-            self.assertTrue(library.exists())
-
-            with subprocess.Popen(
-                [CLI, "enable"], env=waiter_env, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True,
-            ) as enabling, subprocess.Popen(
-                [CLI, "repair"], env=waiter_env, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True,
-            ) as repairing:
-                try:
-                    time.sleep(0.10)
-                    self.assertIsNone(enabling.poll())
-                    self.assertIsNone(repairing.poll())
-                finally:
-                    (self.home / "reload-continue").touch()
+            try:
+                deadline = time.monotonic() + 5
+                while not (self.home / "reload-ready").exists():
+                    self.assertIsNone(removing.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
+                yield
+            finally:
+                (self.home / "reload-continue").touch()
                 output = removing.communicate(timeout=10)
-                self.assertEqual(removing.returncode, 0, output)
-                for command in (enabling, repairing):
-                    output = command.communicate(timeout=10)
-                    self.assertEqual(command.returncode, 1, output)
-                    self.assertIn("Library not found", output[1])
+            self.assertEqual(removing.returncode, 0 if success else 1, output)
+            if not success:
+                self.assertIn("Cannot safely remove", output[1])
+
+    def test_removal_preserves_a_replaced_library(self):
+        library = self.stage_user_installation()
+        self.wsf("enable", WSF_LIB_PATH=str(library))
+        with self.removal_during_reload(success=False):
+            replacement = library.with_suffix(".new")
+            replacement.write_bytes(b"new installation")
+            replacement.replace(library)
+        self.assertEqual(library.read_bytes(), b"new installation")
+        self.assertTrue((self.home / ".local/bin/wsf").is_file())
+
+    def test_removal_preserves_a_replaced_parent_and_the_original(self):
+        library = self.stage_user_installation()
+        original_dir = library.parent.with_name("previous")
+        with self.removal_during_reload(success=False):
+            library.parent.rename(original_dir)
+            self.write(library, "another installation")
+        self.assertEqual(library.read_text(), "another installation")
+        self.assertEqual((original_dir / library.name).read_bytes(), LIBRARY.read_bytes())
+
+    def test_removal_rechecks_the_whole_installation_before_deleting(self):
+        library = self.stage_user_installation()
+        new_gui = self.home / ".local/bin/wsf-gui"
+        with self.removal_during_reload(success=False):
+            new_gui.write_text("new launcher")
+        self.assertEqual(new_gui.read_text(), "new launcher")
+        self.assertTrue(library.is_file())
+
+    def test_removal_rechecks_the_parent_of_a_missing_library(self):
+        library = self.stage_user_installation(library=False)
+        with self.removal_during_reload(success=False):
+            library.parent.rename(library.parent.with_name("previous"))
+            library.parent.mkdir()
+        self.assertTrue((self.home / ".local/bin/wsf").is_file())
+
+    def test_removal_keeps_lock_through_unlink_and_queued_commands_recheck_library(self):
+        library = self.stage_user_installation()
+        self.wsf("enable", WSF_LIB_PATH=str(library))
+        waiter_env = self.env | {"WSF_LIB_PATH": str(library)}
+        with ExitStack() as stack:
+            with self.removal_during_reload(success=True):
+                self.assertTrue(library.exists())
+                waiters = [stack.enter_context(subprocess.Popen(
+                    [CLI, cmd], env=waiter_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )) for cmd in ("enable", "repair")]
+                time.sleep(0.10)
+                for command in waiters:
+                    self.assertIsNone(command.poll())
+            for command in waiters:
+                output = command.communicate(timeout=10)
+                self.assertEqual(command.returncode, 1, output)
+                self.assertIn("Library not found", output[1])
         self.assertFalse(library.exists())
         self.assertFalse(self.env_file.exists())
         self.assertIsNone(self.status()["user_manager_ld_preload"])
