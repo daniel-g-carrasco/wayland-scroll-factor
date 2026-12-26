@@ -1,5 +1,5 @@
 Name:           wayland-scroll-factor
-Version:        1.0.5
+Version:        1.0.6
 Release:        1%{?dist}
 Summary:        Touchpad scroll and gesture tuning for Wayland
 
@@ -56,6 +56,13 @@ appstreamcli validate --no-net data/io.github.danielgrasso.WaylandScrollFactor.m
 %{_datadir}/icons/hicolor/512x512/apps/io.github.danielgrasso.WaylandScrollFactor.png
 
 %changelog
+* Sat Dec 26 2026 Daniel Grasso <daniel@the-empty.place> - 1.0.6-1
+- GUI: say that WSF is off when factors are saved while GNOME Preload
+  is disabled, offer to turn it on from the message, and explain the
+  consequence next to the switch.
+- Preload: `WSF_TRACE=1` no longer makes libinput log a client bug
+  for every traced event, and reports the axis source of wheel,
+  finger and continuous scroll events instead of 0.
 * Wed Dec 23 2026 Daniel Grasso <daniel@the-empty.place> - 1.0.5-1
 - Clear the user preload before source removal, including multiarch
   installs, and preserve other libraries, directives and saved

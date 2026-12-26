@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 The format is inspired by Keep a Changelog and follows Semantic Versioning for tags.
 
-## [Unreleased]
+## [1.0.6] - 2026-12-26
 
 ### Fixed
 
