@@ -17,6 +17,12 @@
   <launchable type="desktop-id">io.github.danielgrasso.WaylandScrollFactor.desktop</launchable>
   <url type="homepage">https://github.com/daniel-g-carrasco/wayland-scroll-factor</url>
   <releases>
+    <release version="1.0.6" date="2026-12-26">
+      <description>
+        <p>GUI: say that WSF is off when factors are saved while GNOME Preload is disabled, offer to turn it on from the message, and explain the consequence next to the switch.</p>
+        <p>Preload: WSF_TRACE=1 no longer makes libinput log a client bug for every traced event, and reports the axis source of wheel, finger and continuous scroll events instead of 0.</p>
+      </description>
+    </release>
     <release version="1.0.5" date="2026-12-23">
       <description>
         <p>Clear the user preload before source removal, including multiarch installs, and preserve other libraries, directives and saved factors. Remove stale entries under the same lock used to check and remove installation files.</p>

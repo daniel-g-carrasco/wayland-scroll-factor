@@ -10,7 +10,7 @@
 <p align="center">
   <b>Tune touchpad scroll and gesture sensitivity on Wayland.</b><br>
   Built for GNOME Wayland.<br>
-  <i>Current release: 1.0.5.</i>
+  <i>Current release: 1.0.6.</i>
 </p>
 
 ---
@@ -95,7 +95,7 @@ There is not an official apt repository yet. For now, install the `.deb` from
 the latest GitHub Release:
 
 ```bash
-version="1.0.5"
+version="1.0.6"
 curl -LO "https://github.com/daniel-g-carrasco/wayland-scroll-factor/releases/download/v${version}/wayland-scroll-factor_${version}-1_amd64.deb"
 sudo apt install "./wayland-scroll-factor_${version}-1_amd64.deb"
 ```
