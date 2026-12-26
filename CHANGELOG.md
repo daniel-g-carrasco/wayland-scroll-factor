@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 The format is inspired by Keep a Changelog and follows Semantic Versioning for tags.
 
+## [Unreleased]
+
+### Fixed
+
+- GUI: say that WSF is off when factors are saved while GNOME Preload is
+  disabled, offer to turn it on from the message, and explain the consequence
+  next to the switch.
+- Preload: `WSF_TRACE=1` no longer makes libinput log a client bug for every
+  traced event, and reports the axis source of wheel, finger and continuous
+  scroll events instead of 0.
+
 ## [1.0.5] - 2026-12-23
 
 ### Fixed

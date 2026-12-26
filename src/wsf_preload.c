@@ -210,9 +210,30 @@ static wsf_event_type_t wsf_event_type_for_pointer_event(
 	return wsf_real_event_type(base);
 }
 
+/*
+ * Source of a pointer event of the given type; 0 when there is none. libinput
+ * accepts the axis source query only for the legacy axis event and logs a
+ * client bug for the others, whose type already names the source. Type 0 means
+ * that the type could not be read, so the query is all that is left.
+ */
 static wsf_axis_source_t wsf_axis_source_for_pointer_event(
-	struct libinput_event_pointer *event
+	struct libinput_event_pointer *event,
+	wsf_event_type_t type
 ) {
+	switch ((int) type) {
+	case WSF_EVENT_POINTER_SCROLL_WHEEL:
+		return WSF_AXIS_SOURCE_WHEEL;
+	case WSF_EVENT_POINTER_SCROLL_FINGER:
+		return WSF_AXIS_SOURCE_FINGER;
+	case WSF_EVENT_POINTER_SCROLL_CONTINUOUS:
+		return WSF_AXIS_SOURCE_CONTINUOUS;
+	case WSF_EVENT_POINTER_AXIS:
+	case 0:
+		break;
+	default:
+		return 0;
+	}
+
 	if (event == NULL) {
 		return 0;
 	}
@@ -225,6 +246,10 @@ static wsf_axis_source_t wsf_axis_source_for_pointer_event(
 	}
 
 	if (wsf_real_axis_source == NULL) {
+		if (wsf_debug && !wsf_logged_missing_axis_source) {
+			wsf_debug_log("axis_source symbol missing; scroll scaling disabled");
+			wsf_logged_missing_axis_source = true;
+		}
 		return 0;
 	}
 
@@ -249,7 +274,7 @@ static void wsf_trace_scroll_event(
 	}
 
 	type = wsf_event_type_for_pointer_event(event);
-	source = wsf_axis_source_for_pointer_event(event);
+	source = wsf_axis_source_for_pointer_event(event, type);
 	(*counter)++;
 
 	wsf_debug_log(
@@ -822,65 +847,16 @@ static bool wsf_should_scale_scroll(
 	double factor
 ) {
 	wsf_axis_source_t source = 0;
-	int type = 0;
-	struct libinput_event *base = NULL;
 
 	if (!wsf_scroll_active || factor == 1.0) {
 		return false;
 	}
 
-	if (wsf_real_base_event == NULL) {
-		wsf_real_base_event =
-			(wsf_base_event_fn) wsf_load_symbol(
-				"libinput_event_pointer_get_base_event"
-			);
-	}
-	if (wsf_real_event_type == NULL) {
-		wsf_real_event_type =
-			(wsf_event_type_fn) wsf_load_symbol(
-				"libinput_event_get_type"
-			);
-	}
-
-	if (wsf_real_base_event != NULL && wsf_real_event_type != NULL) {
-		base = wsf_real_base_event(event);
-		if (base != NULL) {
-			type = wsf_real_event_type(base);
-			if (type == WSF_EVENT_POINTER_SCROLL_WHEEL) {
-				return false;
-			}
-			if (type == WSF_EVENT_POINTER_SCROLL_FINGER ||
-				type == WSF_EVENT_POINTER_SCROLL_CONTINUOUS) {
-				return true;
-			}
-			if (type != WSF_EVENT_POINTER_AXIS) {
-				return false;
-			}
-		}
-	}
-
-	if (wsf_real_axis_source == NULL) {
-		wsf_real_axis_source =
-			(wsf_axis_source_fn) wsf_load_symbol(
-				"libinput_event_pointer_get_axis_source"
-			);
-	}
-
-	if (wsf_real_axis_source == NULL) {
-		if (wsf_debug && !wsf_logged_missing_axis_source) {
-			wsf_debug_log("axis_source symbol missing; scroll scaling disabled");
-			wsf_logged_missing_axis_source = true;
-		}
-		return false;
-	}
-
-	source = wsf_real_axis_source(event);
-	if (source == WSF_AXIS_SOURCE_FINGER ||
-		source == WSF_AXIS_SOURCE_CONTINUOUS) {
-		return true;
-	}
-
-	return false;
+	source = wsf_axis_source_for_pointer_event(
+		event, wsf_event_type_for_pointer_event(event)
+	);
+	return source == WSF_AXIS_SOURCE_FINGER ||
+		source == WSF_AXIS_SOURCE_CONTINUOUS;
 }
 
 static bool wsf_should_scale_scroll_value(

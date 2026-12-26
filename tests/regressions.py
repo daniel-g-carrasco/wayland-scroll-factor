@@ -823,7 +823,7 @@ class Regressions(unittest.TestCase):
             values = input_sample(0.7)
             self.assertEqual(values[:5], [3.5, 7.5, 120, 1, 3.5])
             self.assertTrue(math.isclose(values[5], 0.7 / 2.2, rel_tol=1e-5))
-            self.assertEqual(values[6], 4.8)
+            self.assertEqual(values[6:], [4.8, 3.5])
             self.assertEqual(input_sample(1.0)[5], 1)
             self.assertEqual(input_sample(1.2)[5], 2)
             self.assertEqual(input_sample(0.0)[5], 0)
@@ -841,9 +841,25 @@ class Regressions(unittest.TestCase):
                 if values[0] == 7:
                     break
                 time.sleep(0.025)
-            self.assertEqual(values, [7, 7.5, 120, 1, 7, 0.8, 4.8])
+            self.assertEqual(values, [7, 7.5, 120, 1, 7, 0.8, 4.8, 7])
             process.stdin.close()
             self.assertEqual(process.wait(timeout=5), 0)
+
+    def test_trace_reports_axis_source_without_libinput_client_bugs(self):
+        self.wsf("set", "--scroll-vertical", "0.35")
+        result = subprocess.run(
+            [READER], input="1.0\n", text=True, capture_output=True, timeout=5,
+            env=self.env | {"LD_PRELOAD": str(LIBRARY), "WSF_TRACE": "1"}, check=True,
+        )
+        self.assertNotIn("client bug", result.stderr)
+        for hook, scaled, event_type, source in (
+            ("scroll_value", "yes", 405, 2), ("scroll_value", "yes", 406, 3),
+            ("scroll_value_v120", "no", 404, 1), ("axis_value", "yes", 403, 2),
+        ):
+            self.assertRegex(
+                result.stderr,
+                rf"trace {hook}: .* scaled={scaled} .* event_type={event_type} axis_source={source}\n",
+            )
 
     def test_interposer_keeps_environment_override_when_config_cannot_be_read(self):
         self.config.mkdir(parents=True)
