@@ -54,6 +54,36 @@ class Regressions(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
 
+    @contextmanager
+    def reader(self, **extra_env):
+        """Run the event reader and yield a function that samples every getter."""
+        with (self.home / "reader.log").open("w") as log, subprocess.Popen(
+            [READER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True,
+            env=self.env | {"LD_PRELOAD": f"{LIBRARY}:libm.so.6", "WSF_DEBUG": "1"} | extra_env,
+        ) as process:
+            self.assertEqual(process.stdout.readline().strip(), "libm.so.6")
+
+            def input_sample(scale):
+                # The preload checks its watch at most once per millisecond.
+                time.sleep(0.002)
+                process.stdin.write(f"{scale}\n")
+                process.stdin.flush()
+                return [float(value) for value in process.stdout.readline().split()]
+
+            yield input_sample
+            process.stdin.close()
+            self.assertEqual(process.wait(timeout=5), 0)
+
+    def reload_count(self):
+        return (self.home / "reader.log").read_text().count("reloaded factors")
+
+    @contextmanager
+    def hidden_from_stat(self):
+        """Keep the config mtime across a change, so that only inotify can report it."""
+        mtime = self.config.stat().st_mtime_ns
+        yield
+        os.utime(self.config, ns=(mtime, mtime))
+
     def test_enable_disable_repair_preserve_content(self):
         self.write(self.env_file, "# LD_PRELOAD=ignored\n; comment\nWSF_DEBUG=1\n")
         self.assertFalse(self.status()["enabled"])
@@ -805,21 +835,10 @@ class Regressions(unittest.TestCase):
         self.wsf("disable")
         self.assertEqual(self.env_file.read_bytes(), b"# keep\r\nLD_PRELOAD=libm.so.6\r\nDATA=must_stay\r\n")
 
-    def test_interposer_scaling_reload_and_session_observations(self):
+    def test_interposer_scaling_and_session_observations(self):
         self.wsf("set", "--scroll-vertical", "0.35", "--scroll-horizontal", "0.75",
                  "--pinch-zoom", "5", "--pinch-rotate", "0.5")
-        preload = f"{LIBRARY}:libm.so.6"
-        with subprocess.Popen(
-            [READER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-            env=self.env | {"LD_PRELOAD": preload, "WSF_PINCH_ROTATE_FACTOR": "0.4"},
-        ) as process:
-            self.assertEqual(process.stdout.readline().strip(), "libm.so.6")
-
-            def input_sample(scale):
-                process.stdin.write(f"{scale}\n")
-                process.stdin.flush()
-                return [float(value) for value in process.stdout.readline().split()]
-
+        with self.reader(WSF_PINCH_ROTATE_FACTOR="0.4") as input_sample:
             values = input_sample(0.7)
             self.assertEqual(values[:5], [3.5, 7.5, 120, 1, 3.5])
             self.assertTrue(math.isclose(values[5], 0.7 / 2.2, rel_tol=1e-5))
@@ -835,15 +854,69 @@ class Regressions(unittest.TestCase):
             self.assertEqual(state["gnome_shell_factor_overrides"], 8)
             self.assertFalse(self.status(XDG_SESSION_ID="other-session")["gnome_shell_same_session"])
 
-            self.wsf("set", "--scroll-vertical", "0.7", "--pinch-zoom", "0.5")
-            for _ in range(20):
-                values = input_sample(0.6)
-                if values[0] == 7:
-                    break
-                time.sleep(0.025)
-            self.assertEqual(values, [7, 7.5, 120, 1, 7, 0.8, 4.8, 7])
-            process.stdin.close()
-            self.assertEqual(process.wait(timeout=5), 0)
+    def test_config_changes_reach_a_running_preload(self):
+        self.wsf("set", "--scroll-vertical", "0.5", "--scroll-horizontal", "0.75")
+        with self.reader(WSF_PINCH_ROTATE_FACTOR="0.4") as input_sample:
+            def vertical():
+                return input_sample(1.0)[0]
+
+            with self.subTest("config read at startup"):
+                self.assertEqual(input_sample(0.6), [5, 7.5, 120, 1, 5, 0.6, 4.8, 5])
+
+            with self.subTest("wsf set during a gesture, through inotify"):
+                with self.hidden_from_stat():
+                    self.wsf("set", "--scroll-vertical", "0.7", "--pinch-zoom", "0.5")
+                self.assertEqual(input_sample(0.6), [7, 7.5, 120, 1, 7, 0.8, 4.8, 7])
+
+            with self.subTest("two wsf set in a row, through inotify"):
+                with self.hidden_from_stat():
+                    self.wsf("set", "--scroll-vertical", "2")
+                    self.wsf("set", "--scroll-vertical", "3")
+                self.assertEqual(vertical(), 30)
+
+            with self.subTest("in-place edit, through inotify"):
+                with self.hidden_from_stat():
+                    self.write(self.config, "scroll_vertical_factor=0.25\n")
+                self.assertEqual(vertical(), 2.5)
+
+            with self.subTest("other files in the directory do not cause a reload"):
+                before = vertical(), self.reload_count()
+                staging = self.config.with_name("config.tmp.test")
+                self.write(staging, "scroll_vertical_factor=5\n")
+                staging.unlink()
+                self.write(self.config.with_name("config.lock"), "")
+                self.assertEqual((vertical(), self.reload_count()), before)
+
+            with self.subTest("config removed, through inotify"):
+                # stat() sees a missing file whatever its mtime, so rely on time:
+                # after a pause the first sample restarts the 250 ms interval.
+                # Only an attempt that ends within it can prove anything.
+                for _ in range(5):
+                    self.write(self.config, "scroll_vertical_factor=0.25\n")
+                    time.sleep(0.26)
+                    started = time.monotonic()
+                    self.assertEqual(vertical(), 2.5)
+                    self.config.unlink()
+                    value = vertical()
+                    if time.monotonic() - started < 0.24:
+                        self.assertEqual(value, 10)
+                        break
+                else:
+                    time.sleep(0.26)
+                    self.assertEqual(vertical(), 10)
+                    self.skipTest("too slow to tell inotify from the stat() fallback")
+
+            with self.subTest("directory removed and recreated, through stat()"):
+                shutil.rmtree(self.config.parent)
+                vertical()  # Drops the watch: inotify cannot see the new directory.
+                self.wsf("set", "--scroll-vertical", "4")
+                time.sleep(0.26)
+                self.assertEqual(vertical(), 40)
+
+            with self.subTest("wsf set after the watch is armed again, through inotify"):
+                with self.hidden_from_stat():
+                    self.wsf("set", "--scroll-vertical", "1.5")
+                self.assertEqual(vertical(), 15)
 
     def test_trace_reports_axis_source_without_libinput_client_bugs(self):
         self.wsf("set", "--scroll-vertical", "0.35")

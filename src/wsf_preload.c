@@ -487,7 +487,10 @@ static bool wsf_config_watch_drain(void) {
 	bool changed = false;
 	int saved_errno = errno;
 
-	if (wsf_config_watch_fd < 0) {
+	/* Without a watch nothing that matters can be queued: the drain that
+	 * dropped it emptied the queue, and any leftover event of the old watch
+	 * fails the wd check below once a new one is armed. */
+	if (wsf_config_watch_fd < 0 || wsf_config_watch_wd < 0) {
 		return false;
 	}
 
