@@ -271,19 +271,21 @@ class WsfWindow(Adw.ApplicationWindow):
 
         status = self._status
         confirmed_shell = (
-            status.get("gnome_shell_same_session")
-            and status.get("gnome_shell_library_mapped")
-            and not status.get("gnome_shell_library_deleted")
+            self._mapped_in_shell and not status.get("gnome_shell_library_deleted")
         )
+        action = None
         if confirmed_shell and any(self._factor_overridden(key) for key in changed):
             message = "Saved. The GNOME Shell environment overrides some of these settings."
         elif status.get("preload_available") and not confirmed_shell:
             message = "Saved. Log out and back in to load WSF."
         elif status.get("preload_configured") and not status.get("preload_available"):
             message = "Saved. Check the user manager before logging in again."
+        elif self._preload_off:
+            message = "Saved, but WSF is off."
+            action = ("Turn On", lambda *_args: self._enable_setter(True))
         else:
             message = "Saved."
-        self._show_apply_toast(message)
+        self._show_apply_toast(message, action)
         return True
 
     def _on_spin_value_changed(self, spin, key):
@@ -315,7 +317,8 @@ class WsfWindow(Adw.ApplicationWindow):
                 (result.stderr.strip() if result else "") or "Failed to change preload status."
             )
         elif self._status:
-            self._show_apply_toast(
+            # Not throttled: it may directly follow the toast that offers "Turn On".
+            self._show_toast(
                 "Preload available. Log out and back in to load it."
                 if cmd == "enable" else "Preload cleared for new sessions. Log out to unload it."
             )
@@ -404,6 +407,27 @@ class WsfWindow(Adw.ApplicationWindow):
         mask = self._status.get("gnome_shell_factor_overrides", 0)
         return bool(mask & (1 << tuple(CLI_MAP).index(key)))
 
+    @property
+    def _mapped_in_shell(self):
+        return bool(
+            self._status.get("gnome_shell_same_session")
+            and self._status.get("gnome_shell_library_mapped")
+        )
+
+    @property
+    def _preload_off(self):
+        """Saved factors reach nothing: not now, and not after the next login."""
+        status = self._status
+        return not (
+            status.get("enabled")
+            or self._mapped_in_shell
+            # The preload state is unknown, so do not claim that it is off.
+            or status.get("env_file_error")
+            or not status.get("user_manager_readable", True)
+            # Hyprland applies the scroll factor without the preload.
+            or status.get("hyprland", {}).get("running")
+        )
+
     def _refresh_all(self):
         result = self._run_wsf(["status", "--json"])
         data = None
@@ -427,10 +451,7 @@ class WsfWindow(Adw.ApplicationWindow):
         supports_edit = self._supports_writes
         factors = data.get("saved_factors", data.get("factors", data))
         config_ok = data.get("config_status") != "error"
-        confirmed_shell = (
-            data.get("gnome_shell_same_session")
-            and data.get("gnome_shell_library_mapped")
-        )
+        confirmed_shell = self._mapped_in_shell
         for key, slider in self._sliders.items():
             value = self._pending_factors.get(key, factors.get(f"{key}_factor", DEFAULT_FACTOR))
             if config_ok:
@@ -466,6 +487,8 @@ class WsfWindow(Adw.ApplicationWindow):
             subtitle = "Available for the next login"
         elif enabled:
             subtitle = "Configured preload needs review"
+        elif self._preload_off:
+            subtitle = "Off: saved speeds have no effect until you turn this on"
         else:
             subtitle = "Disabled for new sessions"
         self._enabled_row.set_subtitle(subtitle)
@@ -473,12 +496,12 @@ class WsfWindow(Adw.ApplicationWindow):
 
     # ── toasts ───────────────────────────────────────────────────────
 
-    def _show_apply_toast(self, message):
+    def _show_apply_toast(self, message, action=None):
         now_ms = GLib.get_monotonic_time() // 1000
         if now_ms - self._last_apply_toast_at < APPLY_TOAST_THROTTLE_MS:
             return
         self._last_apply_toast_at = now_ms
-        self._show_toast(message)
+        self._show_toast(message, action)
 
     def _show_status_error_toast(self, message):
         if self._loading:
@@ -489,8 +512,13 @@ class WsfWindow(Adw.ApplicationWindow):
         self._last_status_toast_at = now_ms
         self._show_toast(message)
 
-    def _show_toast(self, message):
-        self._toast_overlay.add_toast(Adw.Toast.new(message))
+    def _show_toast(self, message, action=None):
+        toast = Adw.Toast.new(message)
+        if action:
+            label, callback = action
+            toast.set_button_label(label)
+            toast.connect("button-clicked", callback)
+        self._toast_overlay.add_toast(toast)
 
 
 class WsfApp(Adw.Application):

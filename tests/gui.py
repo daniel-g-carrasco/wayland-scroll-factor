@@ -1,5 +1,6 @@
 """Exercise the actual GTK window using a private Broadway socket."""
 
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -91,7 +92,14 @@ class GuiRegressions(unittest.TestCase):
         self.assertEqual(window._cli_path, str(cli or self.cli))
         self.addCleanup(window.destroy)
         self.toasts = []
-        window._show_toast = self.toasts.append
+        add_toast = window._toast_overlay.add_toast
+
+        def record_toast(toast):
+            self.toasts.append(toast.get_title())
+            self.last_toast = toast
+            add_toast(toast)
+
+        window._toast_overlay.add_toast = record_toast
         window.present()
         context = self.gui.GLib.MainContext.default()
         while context.pending():
@@ -108,7 +116,7 @@ class GuiRegressions(unittest.TestCase):
         window.close()
         self.assertEqual(self.cli_factor("scroll_vertical"), 0.35)
         self.assertEqual(self.cli_factor("scroll_horizontal"), 0.65)
-        self.assertEqual(self.toasts[-1], "Saved.")
+        self.assertIn("WSF is off", self.toasts[-1])
 
     def test_close_commits_spin_text_and_keeps_untouched_precision(self):
         subprocess.run(
@@ -138,6 +146,7 @@ class GuiRegressions(unittest.TestCase):
         self.change(window, "scroll_vertical", 0.35)
         self.assertFalse(window._flush_factors())
         self.assertIn("Failed to write config", self.toasts[-1])
+        self.assertIsNone(self.last_toast.get_button_label())
         self.assertEqual(window._sliders["scroll_vertical"]["adjustment"].get_value(), 1)
 
     def test_legacy_path_cli_leaves_factors_and_preload_read_only(self):
@@ -195,25 +204,75 @@ class GuiRegressions(unittest.TestCase):
         self.assertTrue(window._flush_factors())
         self.assertEqual(self.cli_factor("scroll_vertical"), 0.35)
         self.assertEqual(window._sliders["scroll_vertical"]["adjustment"].get_value(), 0.35)
-        self.assertEqual(self.toasts[-1], "Saved.")
+        self.assertIn("WSF is off", self.toasts[-1])
 
+    def test_saving_with_preload_off_offers_to_turn_it_on(self):
+        window = self.window()
+        self.assertIn("no effect until you turn this on", window._enabled_row.get_subtitle())
+        self.change(window, "scroll_vertical", 0.35)
+        self.assertTrue(window._flush_factors())
+        self.assertEqual(self.toasts[-1], "Saved, but WSF is off.")
+        self.assertEqual(self.last_toast.get_button_label(), "Turn On")
 
-    def test_reports_override_in_mapped_shell_of_this_session(self):
-        env = os.environ.copy() | {
-            "LD_PRELOAD": str(LIBRARY), "WSF_SCROLL_VERTICAL_FACTOR": "1.9"
-        }
+        self.last_toast.emit("button-clicked")
+        data = subprocess.check_output([self.cli, "status", "--json"], text=True, timeout=5)
+        self.assertTrue(json.loads(data)["enabled"])
+        self.assertTrue(window._enable_getter())
+        self.assertEqual(
+            self.toasts[-1], "Preload available. Log out and back in to load it."
+        )
+        self.assertIsNone(self.last_toast.get_button_label())
+
+    def test_saving_with_preload_on_asks_for_a_new_login(self):
+        subprocess.run([self.cli, "enable"], check=True, capture_output=True, timeout=5)
+        window = self.window()
+        self.assertEqual(window._enabled_row.get_subtitle(), "Available for the next login")
+        self.change(window, "scroll_vertical", 0.35)
+        self.assertTrue(window._flush_factors())
+        self.assertIn("Log out and back in", self.toasts[-1])
+        self.assertIsNone(self.last_toast.get_button_label())
+
+    def test_unknown_or_hyprland_state_is_not_reported_as_off(self):
+        window = self.window()
+        self.assertTrue(window._preload_off)
+        for change in (
+            {"user_manager_readable": False}, {"env_file_error": True},
+            {"hyprland": {"running": True}},
+        ):
+            with self.subTest(change), patch.object(window, "_status", window._status | change):
+                self.assertFalse(window._preload_off)
+
+    @contextmanager
+    def mapped_shell(self, **extra_env):
+        env = os.environ.copy() | {"LD_PRELOAD": str(LIBRARY)} | extra_env
         with subprocess.Popen(
             [READER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env
         ) as shell:
             self.assertEqual(shell.stdout.readline().strip(), "(none)")
+            yield
+            shell.stdin.close()
+            self.assertEqual(shell.wait(timeout=5), 0)
+
+    def test_disabled_preload_still_mapped_in_this_session_is_not_off(self):
+        with self.mapped_shell():
+            window = self.window()
+            self.assertEqual(
+                window._enabled_row.get_subtitle(), "GNOME Shell still has WSF mapped"
+            )
+            self.change(window, "scroll_vertical", 0.35)
+            self.assertTrue(window._flush_factors())
+            self.assertEqual(self.toasts[-1], "Saved.")
+            self.assertIsNone(self.last_toast.get_button_label())
+
+    def test_reports_override_in_mapped_shell_of_this_session(self):
+        with self.mapped_shell(WSF_SCROLL_VERTICAL_FACTOR="1.9"):
             window = self.window()
             self.assertIn("Overridden", window._sliders["scroll_vertical"]["row"].get_subtitle())
             self.change(window, "scroll_vertical", 0.35)
             self.assertTrue(window._flush_factors())
             self.assertEqual(self.cli_factor("scroll_vertical"), 0.35)
             self.assertIn("environment overrides", self.toasts[-1])
-            shell.stdin.close()
-            self.assertEqual(shell.wait(timeout=5), 0)
+            self.assertIsNone(self.last_toast.get_button_label())
 
 
 if __name__ == "__main__":
