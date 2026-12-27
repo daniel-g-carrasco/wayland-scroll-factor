@@ -1,7 +1,7 @@
 project(
   'wayland-scroll-factor',
   'c',
-  version: '1.0.6',
+  version: '1.0.7',
   default_options: [
     'warning_level=2',
     'c_std=c11',

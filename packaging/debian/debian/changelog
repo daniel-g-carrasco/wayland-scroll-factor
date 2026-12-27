@@ -1,3 +1,12 @@
+wayland-scroll-factor (1.0.7-1) unstable; urgency=medium
+
+  * Preload: skip the change-notification `read()` on input events
+    while the config directory is not being watched, for example
+    before it exists. The 250 ms `stat()` fallback still finds the
+    directory and re-arms the watch. (#50, by @ritesh-777)
+
+ -- Daniel Grasso <daniel@the-empty.place>  Sun, 27 Dec 2026 02:48:54 +0100
+
 wayland-scroll-factor (1.0.6-1) unstable; urgency=medium
 
   * GUI: say that WSF is off when factors are saved while GNOME
