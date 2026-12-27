@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 The format is inspired by Keep a Changelog and follows Semantic Versioning for tags.
 
+## [Unreleased]
+
+### Changed
+
+- Preload: skip the change-notification `read()` on input events while the
+  config directory is not being watched, for example before it exists. The
+  250 ms `stat()` fallback still finds the directory and re-arms the watch.
+  (#50, by @ritesh-777)
+
 ## [1.0.6] - 2026-12-26
 
 ### Fixed
