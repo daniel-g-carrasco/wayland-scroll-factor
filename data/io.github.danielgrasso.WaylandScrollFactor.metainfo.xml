@@ -17,6 +17,11 @@
   <launchable type="desktop-id">io.github.danielgrasso.WaylandScrollFactor.desktop</launchable>
   <url type="homepage">https://github.com/daniel-g-carrasco/wayland-scroll-factor</url>
   <releases>
+    <release version="1.0.7" date="2026-12-27">
+      <description>
+        <p>Preload: skip the change-notification read() on input events while the config directory is not being watched, for example before it exists. The 250 ms stat() fallback still finds the directory and re-arms the watch. (#50, by @ritesh-777)</p>
+      </description>
+    </release>
     <release version="1.0.6" date="2026-12-26">
       <description>
         <p>GUI: say that WSF is off when factors are saved while GNOME Preload is disabled, offer to turn it on from the message, and explain the consequence next to the switch.</p>
